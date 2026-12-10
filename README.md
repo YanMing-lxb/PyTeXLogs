@@ -88,7 +88,40 @@ pytexlogs --completion bash
 
 # 递归扫描一个仓库里的多个子项目（只进入含 .log/.tex 的目录）
 pytexlogs check ./projects --recursive
+
+# 从 stdin 读日志（UTF-16 BOM / ANSI 颜色码都能处理）
+cat build/main.log | pytexlogs check -
+
+# 管理解析缓存与环境体检
+pytexlogs cache info
+pytexlogs cache clear --yes
+pytexlogs doctor --json
 ```
+
+**项目配置（可选）**：在项目根目录放 `pytexlogs.toml`（或写入 `pyproject.toml` 的
+`[tool.pytexlogs]`），CLI 会从当前目录向上查找；`--config PATH` 指定文件，
+`--no-config` 关闭发现。优先级为「命令行显式 > 配置 > 默认值」。
+
+```toml
+# pytexlogs.toml
+lang = "zh"
+width = 90
+severity = "warning"
+fail_on = "error"
+baseline = "build/report.json"   # 相对配置文件所在目录
+
+# 每条规则的所有字段按 AND 匹配；file 支持 POSIX glob（含 **）
+[[ignore]]
+file = "chapters/*.tex"
+text = "Underfull .*hbox"
+
+[[ignore]]
+rule = "undefined_control"       # 与 hints.py 的 rule_id 对应
+```
+
+`--show-ignored` 会把每条规则命中的条目数写到 stderr，stdout 的 JSON/CSV
+保持纯净，可直接管道给下游。开发侧可用 `make bench-ignore`（或
+`uv run python tools/bench_ignore.py`）复现 file/text 预筛、rule 匹配与重复文本缓存的基准。
 
 ### 3.3 Entry Point 自定义 ChkTeX parser
 

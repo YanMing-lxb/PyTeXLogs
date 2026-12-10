@@ -25,6 +25,9 @@ help:
 	@echo   help     Show this help message
 	@echo   test     Run pytest test suite (uv run pytest tests -v)
 	@echo   lint     Run ruff code style check (uv run ruff check src)
+	@echo   bench    Run startup benchmark (uv run python ./tools/bench_startup.py)
+	@echo   bench-cache  Run parse-cache benchmark (uv run python ./tools/bench_parse_cache.py)
+	@echo   bench-ignore Run ignore filter benchmark (uv run python ./tools/bench_ignore.py)
 	@echo   whl      Clean then build Python distribution (wheel + sdist)
 	@echo   inswhl   Build whl then force-reinstall locally (pip install --force-reinstall)
 	@echo   clean    Remove all build artifacts (dist, build, __pycache__, *.pyc, .pytest_cache)
@@ -39,6 +42,18 @@ test:
 
 lint:
 	uv run ruff check src
+
+# 启动性能基准：10 次中位数 + 峰值内存，改导入图/CLI 入口后先跑这个
+bench:
+	@uv run python ./tools/bench_startup.py --runs 10 --memory
+
+# 解析缓存基准：小/中/大三档，判断阈值与缓存写入是否划算
+bench-cache:
+	@uv run python ./tools/bench_parse_cache.py --runs 15
+
+# ignore 规则基准：file/text 预筛、rule 型 hint 匹配与缓存收益
+bench-ignore:
+	@uv run python ./tools/bench_ignore.py --runs 5
 
 # ------------------------------------------------------------------------------
 # 构建 / 清理 / 安装 / 发布（全部委托给 ./tools/make.py，与 PyTeXMK UX 对齐）

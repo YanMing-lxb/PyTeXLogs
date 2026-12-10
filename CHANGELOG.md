@@ -1,5 +1,53 @@
 # Changelog
 
+## 未发布（草稿）
+
+> 2026-12-10 工作区草稿：覆盖启动/导入优化、解析缓存、输入兼容、CLI 配置与 ignore 优化，以及代码审查修复；尚未提交或发版。
+
+### ✨ 新增
+
+- 📥 **输入兼容三件套**：日志读取识别 UTF-16/UTF-32 BOM，`strip_ansi()` 清理终端颜色码；CLI 支持 `-` 从 stdin 读日志（空 stdin 给提示，重复 `-` 返回 2），`check -` 与文件输入结果一致。
+- 💾 **`cache` 子命令**：`cache info` 查看目录/文件数/体积/上限，`cache clear --yes` 清空，`cache prune` 按体积与数量上限淘汰最旧缓存；均支持 `--json`。
+- 🩺 **`doctor` 子命令**：汇总 Python/版本/平台/缓存可写性/rich/parser/TeX 工具路径，`--probe` 探测工具 `--version`，`--strict` 在关键项缺失时返回 2，`--json` 供脚本消费。
+- ⚙️ **项目配置**：发现 `pytexlogs.toml` 或 `pyproject.toml` 的 `[tool.pytexlogs]`，支持 `lang/width/severity/fail_on/baseline/ignore`；`--config` 指定、`--no-config` 关闭，命令行显式值优先，baseline 相对配置文件目录解析。
+- 🙈 **规则忽略**：`[[ignore]]` 按 `rule/file/text/tool` 全 AND 过滤，file 支持 POSIX glob 与 basename，text 按正则；过滤发生在 baseline 之后、severity/输出/退出码之前，并重算统计；`--show-ignored` 向 stderr 输出每条规则命中数。
+
+### 🐛 修复
+
+- ⚙️ **配置异常收敛为 ConfigError**：`severity` / `fail_on` 写成 TOML 数组时不再触发未捕获的 `TypeError`，配置含非 UTF-8 字节时也不再抛 `UnicodeDecodeError`；CLI 统一打印“配置错误”并返回 2，`check` / `export` / `cache` / `doctor` 均不再出现 traceback。
+- 📥 **空 stdin 不再回退扫描 cwd**：显式执行 `check -` 且管道为空时只提示“stdin 为空，已跳过”，不会因为 `results` 为空而再次解析当前目录的 `.log`，避免错误退出码和 stdout 被 cwd 结果污染；完全无参数时扫描当前目录的行为保持不变。
+- 💾 **缓存命中保留 raw_text 归一化**：`BaseLogParser` 新增 `_normalize_raw_text()` 钩子，`LatexLogParser` 的冷解析与缓存命中路径共用 BOM/CRLF/单独 CR 处理；Windows 日志第二次命中缓存时 `raw_text` 与第一次一致。
+- 🗂️ **缓存签名与文件内容同步**：解析前先捕获 `stat` 并传给 `parse_cache.load/store`，读取后、解析后和写入前均校验 mtime/size；日志在解析期间被构建工具改写时丢弃缓存写入或命中，避免旧诊断挂到新签名下。
+- ⚙️ **pyproject 配置精确发现**：不再用 `"[tool.pytexlogs"` 子串判断配置是否存在，改为解析 TOML 后检查 `data["tool"]["pytexlogs"]` 是否为表；注释、普通字符串和 `[tool.pytexlogs-other]` 等相似键名不会再误触发配置加载。
+- 🗂️ **缓存键补全绝对路径**：`parse_cache` 的签名此前漏了路径，同大小、同 mtime 的不同日志可能互相命中（递归扫描子项目时曾出现只显示一个项目）；现加入 `path.resolve()`，旧缓存因签名不匹配自然失效，并补回归测试。
+
+### ⚡ 性能
+
+- 🧭 **CLI 扁平化按需**：`_flatten_entries` 从所有命令的公共路径移到 `--open` 分支，JSON/CSV/SARIF 与普通文本摘要不再为一份大报告重复遍历、过滤全部条目。
+- 🗂️ **cache 快照单遍扫描**：`cache info/clear/prune` 的统计改用 `os.scandir` 一次完成文件类型、大小与 mtime 读取，缓存目录不可读时按空缓存展示，由 `doctor` 单独报告可写性。
+- 🙈 **ignore 匹配优化**：规则正则预编译、`*.tex` 等无斜杠 glob 只比 basename、同一条目的 `hint` 规则识别按内容缓存并只算一次；本机 10 万条合成条目，单条 `file+text` 规则 126.3 → 98.7 ms，纯 text 规则 41.4 → 19.8 ms；规则型规则按内容缓存后，重复警告文本不再逐条跑 `hint`。
+- 🙈 **ignore rule 快速路径**：`hints` 抽出内部匹配 helper，新增只返回 rule_id 的 `_rule_id_for_text()`；`ignore` 不再为每条目构建完整 `Hint`。10 万条唯一文本、仅 `undefined_control` 规则：1267.99 → 672.77 ms（-46.9%），`rule+text`：217.95 → 118.33 ms（-45.7%），重复文本约 48.71 → 33.36 ms（-31.5%）。
+- 🚪 **ignore 统计提前退出**：`apply_ignore(..., collect_counts=False)` 在未展示 `--show-ignored` 时首条命中即停止规则扫描；10 条 rule 规则 × 10 万条合成条目约 935.8 → 806.4 ms（-13.8%，高方差，仅作方向性数据），过滤结果不变。
+- 🧭 **parser 微优化止损**：`_parse_line` strip 快路径、`_match_bad_box` 前缀重排、parse 局部绑定三项均未达到 3% 冷解析门禁，已全部回退；`pages_output_re` 全量扫描实测约 0.012 ms，也不再单独改。
+- 📦 **导出内存门槛**：10 万条报告 `export --format json` 输出约 23.4 MB，峰值约 50.7 MB（不含 hints）/51.6 MB（含 hints），低于 150 MB 门槛，暂不引入流式导出 API。
+- 🚀 **导入面瘦身**：`pytexlogs/__init__.py` 改为 PEP 562 惰性外观（61 个公共名不变），`import pytexlogs` 119.6 → 42.8 ms，只加载 `pytexlogs` + `pytexlogs.version` 两个模块；`pytexlogs.exporters` 同步惰性化，CLI 按 `--format` 分支导入对应导出器。
+- 🏁 **`--version` 快速路径**：新增 `pytexlogs._entry` 启动器，在导入 CLI 实现前直接输出版本并开启 PEP 810 惰性导入；`--version` 142.4 → 54.7 ms、`--help` 143.5 → 92.0 ms、`check`（57 KB）155.1 → 115.6 ms、`check`（3.4 MB）419.6 → 373.6 ms。
+- 📉 **延迟可选成本**：`importlib.metadata` 推迟到入口点发现时导入，`core.models` 不再在顶层拉 `utils.encoding`；3.4 MB 库级解析 364.1 → 335.1 ms，峰值内存 51.2 → 46.2 MB。
+- 🖥️ **非 TTY 纯文本降级**：stdout 重定向到文件/管道且未设 `FORCE_COLOR` 时不再加载 `rich.console`；`PYTEXLOGS_NO_LAZY_IMPORTS=1` 可整体关闭惰性导入，回到改造前语义。
+- 🧰 **可复现基准**：新增 `tools/bench_startup.py` 与 `make bench`，12 条用例覆盖裸解释器、库导入、解析与全部 CLI 路径；数据见 `docs/2026-12-10-启动性能基线与优化.md`。
+- ⚡ **解析正则预筛**：`LatexLogParser._parse_line` 改为前缀粗筛后再跑精确正则，3.4 MB 日志的 `re.match` 调用 1,236,805 → 143,649（-88%），冷解析 335.1 → 285.1 ms。
+- 💾 **解析结果缓存**：新增 `core/parse_cache.py`，LaTeX 解析按“绝对路径 + mtime + 大小 + 版本”缓存到用户缓存目录（不存 `raw_text`，原子写入，128 文件 + 64 MB 上限）；同文件二次 `check` 3.4 MB 从 319.6 ms 降到约 185–225 ms。`PYTEXLOGS_NO_CACHE=1` 可关闭，`PYTEXLOGS_CACHE_DIR` 可改目录。
+- 🧩 **启动补漏**：`biber` 的 `xml.etree.ElementTree` 改为按需导入（省约 7 ms）；CLI 的 `engine`/`display` 改为分支导入，`import pytexlogs.cli.main` 82.4 → 约 55–66 ms。
+- 🧱 **缓存写入阈值**：`parse_cache` 新增 `PYTEXLOGS_CACHE_MIN_KB`（默认 128 KB），小日志只解析不写缓存；56 KB 冷路径 6.22 → 约 3.28 ms。阈值只限制写入，已有缓存仍可命中。
+- 📦 **缓存体积预算**：新增 `PYTEXLOGS_CACHE_MAX_MB`（默认 64 MB，0 表示不限），`_prune()` 按 mtime 从旧到新淘汰，直到文件数 ≤ 128 且总字节 ≤ 预算，替代原先约 700 MB 的最坏上限。
+- 🧪 **缓存基准**：新增 `tools/bench_parse_cache.py` 与 `make bench-cache`，输出关缓存 / 冷写 / 命中三组中位数与缓存体积。
+
+### 🧪 测试
+
+- ✅ 全量 **846 passed, 6 skipped**；新增输入兼容、`cache`/`doctor`、项目配置、ignore 规则与审查回归测试；`ruff check` / `ruff format --check` 全绿。
+- ✅ 审查回归新增 **9** 个用例：`tests/test_parse_cache.py` 覆盖 CRLF 缓存命中与解析期间日志改写；`tests/test_input_compat.py` 覆盖空 stdin 不扫描 cwd；`tests/test_project_config.py` 覆盖 `severity`/`fail_on` 数组、非法 UTF-8、pyproject 注释误触发及 CLI 返回 2。
+- ✅ `tests/test_ignore_fastpath.py` 新增 12 个用例，锁定 rule_id 与 `hint_for_entry` 一致、规则优先级、builder 返回 `None`、工具作用域、统计提前退出后的过滤一致性；`CI_PERF=1` 的 hints 性能门禁 3 passed。
+
 ## v0.6.4 - 2026-11-24
 
 ### ✨ 新增
