@@ -1,5 +1,6 @@
 """格式化逻辑：纯格式化函数与翻译系统，可独立用于 GUI/Web 输出。"""
 
+import contextvars
 import logging
 import re as _re
 import unicodedata
@@ -17,19 +18,22 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_TRANSLATE_FN: Callable[[str], str] | None = None
-_LANG: str = "zh"
+#: 语言与翻译函数按上下文隔离：两个线程各自渲染中/英文摘要时不会互相串台。
+_TRANSLATE_FN: contextvars.ContextVar[Callable[[str], str] | None] = contextvars.ContextVar(
+    "pytexlogs_translate_fn",
+    default=None,
+)
+_LANG: contextvars.ContextVar[str] = contextvars.ContextVar("pytexlogs_lang", default="zh")
 
 
 def set_summary_language(lang: str, /, *, translate_fn: Callable[[str], str] | None = None) -> None:
-    """全局设置摘要语言与可插拔翻译函数。
+    """设置当前上下文的摘要语言与可插拔翻译函数。
 
     lang: "zh" | "en"（默认 "zh"）；当 translate_fn 未注入时，用内置中英对照表。
     translate_fn: 自定义翻译函数（如 gettext.gettext），输入 str 返回 str，供外部注入。
     """
-    global _LANG, _TRANSLATE_FN
-    _LANG = lang.lower()
-    _TRANSLATE_FN = translate_fn
+    _LANG.set(lang.lower())
+    _TRANSLATE_FN.set(translate_fn)
 
 
 _BuiltinDictTranslations: dict[str, str] = {
@@ -73,11 +77,13 @@ _BuiltinDictTranslations: dict[str, str] = {
 
 
 def _t(s: str) -> str:
-    if _TRANSLATE_FN is not None:
-        return _TRANSLATE_FN(s)
-    if _LANG == "zh":
+    translate_fn = _TRANSLATE_FN.get()
+    if translate_fn is not None:
+        return translate_fn(s)
+    lang = _LANG.get()
+    if lang == "zh":
         return s
-    if _LANG == "en":
+    if lang == "en":
         return _BuiltinDictTranslations.get(s, s)
     return s
 

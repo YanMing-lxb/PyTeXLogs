@@ -21,11 +21,10 @@ from pathlib import Path
 from typing import Any
 
 from ..core.models import (
-    LogEntry,
     LogLevel,
-    ParsedLog,
+    ParsedPipelineReport,
+    PipelineMeta,
     ToolResultReport,
-    level_from_value,
 )
 from ..core.stats import recompute_stats
 from ..exporters.json_exporter import filter_by_level
@@ -55,7 +54,9 @@ _MSG: dict[str, dict[str, str]] = {
         "parse_failures_header": "=== 解析失败 ===",
         "parse_failures_only": "存在解析失败，见上方解析失败列表",
         "parse_failure_warning": "warning: {tool} 解析失败: {type}: {msg}",
-        "baseline_missing": "基线报告不存在：{path}（先用 --output 导出一次 JSON 报告）",
+        "baseline_missing": "基线报告不存在：{path}（先用 --write-report 导出一次 JSON 报告）",
+        "baseline_invalid": "基线报告格式不可用：{path}（需要 tool_results 或 results 数组）",
+        "report_write_failed": "报告写入失败：{msg}",
         "config_error": "配置错误：{msg}",
         "ignored_summary": "ignore 过滤：{n} 条",
         "ignored_detail": "规则 {index}: {count}",
@@ -80,7 +81,9 @@ _MSG: dict[str, dict[str, str]] = {
         "parse_failures_header": "=== Parse Failures ===",
         "parse_failures_only": "Parse failures occurred; see the parse failures list above",
         "parse_failure_warning": "warning: failed to parse {tool}: {type}: {msg}",
-        "baseline_missing": "Baseline report not found: {path} (export a JSON report with --output first)",
+        "baseline_missing": "Baseline report not found: {path} (export a JSON report with --write-report first)",
+        "baseline_invalid": "Baseline report format is unsupported: {path} (needs tool_results or a results array)",
+        "report_write_failed": "failed to write report: {msg}",
         "config_error": "config error: {msg}",
         "ignored_summary": "ignored by config: {n} entries",
         "ignored_detail": "rule {index}: {count}",
@@ -136,35 +139,6 @@ def _configure_logging() -> None:
     root.addHandler(handler)
     root.setLevel(level)
     root.propagate = False
-
-
-def _as_parsed_logs(results: list[ToolResultReport]) -> list[ParsedLog]:
-    """报告模型 → 展示模型（``print_summary`` 需要枚举等级的 ``LogEntry``）。
-
-    只服务展示层：导出（json/csv/sarif）与聚合都直接用报告模型，不再经这一层，
-    因此这里只做一次最小转换，不承担任何统计/排序职责。
-    """
-    return [
-        ParsedLog(
-            entries=[
-                LogEntry(
-                    level=level_from_value(e.level),
-                    file=e.file or "",
-                    line=e.line or 0,
-                    text=e.text or "",
-                    error_pos_text=e.error_pos_text or "",
-                )
-                for e in tr.entries
-            ],
-            raw_text="",
-            source_path=tr.source_path or "",
-            tool_name=tr.tool_name,
-            category=tr.category,
-            importance=tr.importance,
-            stats=dict(tr.stats),
-        )
-        for tr in results
-    ]
 
 
 def _iter_project_dirs(root: Path) -> list[Path]:
@@ -234,6 +208,61 @@ def _collect_from_paths(paths: Sequence[str], args: Any) -> list[ToolResultRepor
         else:
             print(f"warning: {p} 不是文件也不是目录，跳过", file=sys.stderr)
     return all_results
+
+
+def _subparser_for(parser: Any, name: str | None) -> Any:
+    """按子命令名取回子 parser，用于把“多余参数”错误定位到出错层级。"""
+    if not name:
+        return None
+    for action in getattr(parser, "_actions", ()):
+        if getattr(action, "dest", None) == "subcmd":
+            return getattr(action, "choices", {}).get(name)
+    return None
+
+
+def _report_from_results(results: Sequence[ToolResultReport], args: Any) -> ParsedPipelineReport:
+    """把 CLI 收集到的报告结果折成完整 ``ParsedPipelineReport``。
+
+    ``--write-report`` 的职责是给下一次 ``--baseline`` 提供输入，因此只需要
+    ``tool_results`` 完整；引用跟踪等流水线专属字段在单文件模式下本来就没有，
+    这里保持默认空值，避免让 CLI 为了写报告再跑一遍 aux 扫描。
+    """
+    paths = [Path(p) for p in (getattr(args, "paths", []) or []) if p and p != "-"]
+    first = paths[0] if paths else None
+    explicit_jobname = getattr(args, "jobname", None)
+    explicit_root = getattr(args, "root_file", None)
+
+    if first is not None and first.is_dir():
+        auxdir = str(first)
+        jobname = explicit_jobname or _find_tex_in_dir(first) or _find_jobname_from_logs(first) or "pytexlogs_default"
+        root_file = str(explicit_root) if explicit_root else ""
+    elif first is not None:
+        auxdir = str(first.parent)
+        jobname = explicit_jobname or first.stem
+        root_file = str(explicit_root) if explicit_root else str(first)
+    else:
+        auxdir = str(Path.cwd())
+        jobname = explicit_jobname or "pytexlogs_default"
+        root_file = str(explicit_root) if explicit_root else ""
+
+    severity_counts: dict[str, dict[str, int]] = {}
+    for tr in results:
+        category = tr.category or "unknown"
+        bucket = severity_counts.setdefault(category, {level.value: 0 for level in LogLevel} | {"total": 0})
+        for entry in tr.entries:
+            bucket[entry.level] = bucket.get(entry.level, 0) + 1
+            bucket["total"] += 1
+
+    return ParsedPipelineReport(
+        pytexmk_version=__version__,
+        jobname=jobname,
+        root_file=root_file,
+        auxdir=auxdir,
+        pipeline=PipelineMeta(total_steps=len(results), attempted_steps=len(results)),
+        severity_counts=severity_counts,
+        tool_results=list(results),
+        custom_fields={"source": "cli --write-report"},
+    )
 
 
 def _find_tex_in_dir(d: Path) -> str | None:
@@ -329,9 +358,9 @@ def _entry_key(level: str, file: str | None, line: int | None, text: str) -> str
 
 def _filter_against_baseline(results: list[ToolResultReport], baseline_path: Path) -> list[ToolResultReport]:
     """只保留「上次报告里没有」的条目（新增或文本变化的回归）。"""
-    from ..core.report import load_report
+    from ..core.report import load_baseline_report
 
-    report = load_report(baseline_path)
+    report = load_baseline_report(baseline_path)
     seen: set[str] = set()
     for tr in report.tool_results:
         for e in tr.entries:
@@ -402,7 +431,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # 裸路径（``pytexlogs main.log``）在解析前补成 ``check main.log``：
         # 顶层 parser 没有 paths 位置参数，否则会以 invalid choice 退出。
-        args = parser.parse_args(_normalize_argv(raw_argv))
+        # 用 parse_known_args 是为了把“子命令后的多余参数”错误交回子 parser，
+        # 让 ``check --bad-flag`` 打印 check 的 help，而不是顶层 help。
+        args, extras = parser.parse_known_args(_normalize_argv(raw_argv))
+        if extras:
+            target = _subparser_for(parser, getattr(args, "subcmd", None)) or parser
+            target.error(f"unrecognized arguments: {' '.join(extras)}")
     except SystemExit as e:
         return int(e.code) if e.code is not None else 2
 
@@ -464,12 +498,6 @@ def main(argv: list[str] | None = None) -> int:
 
             return run_doctor(args, lang)
 
-        if args.subcmd == "demo":
-            from ..integration_demo import run_demo
-
-            run_demo(getattr(args, "width", None))
-            return 0
-
         if args.subcmd == "explain":
             from ..hints import hint_for_text
 
@@ -500,6 +528,15 @@ def main(argv: list[str] | None = None) -> int:
             if _find_tex_in_dir(cwd):
                 results = _collect_from_paths([str(cwd)], args)
 
+        write_report_path = getattr(args, "write_report", None)
+        if write_report_path is not None:
+            from ..core.report import _write_report_impl
+
+            written, write_error = _write_report_impl(_report_from_results(results, args), write_report_path)
+            if written is None:
+                print(_msg("report_write_failed", lang, msg=write_error or "unknown error"), file=sys.stderr)
+                return 2
+
         baseline = getattr(args, "baseline", None)
         if baseline:
             if not Path(baseline).exists():
@@ -507,7 +544,12 @@ def main(argv: list[str] | None = None) -> int:
                 # 与堆栈，用户看不到真正的原因（路径写错还是没导出过）。
                 print(_msg("baseline_missing", lang, path=str(baseline)), file=sys.stderr)
                 return 2
-            results = _filter_against_baseline(results, Path(baseline))
+            try:
+                results = _filter_against_baseline(results, Path(baseline))
+            except ValueError as exc:
+                logger.debug("baseline 不可用: %s", exc)
+                print(_msg("baseline_invalid", lang, path=str(baseline)), file=sys.stderr)
+                return 2
 
         ignore_rules = getattr(args, "ignore_rules", ())
         ignore_counts: list[int] = []
@@ -565,7 +607,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             _warn_parse_failures(parse_failures, lang)
         else:
-            from ..display import CATEGORY_LABEL, print_summary
+            from ..display import CATEGORY_LABEL, print_report_summary
             from ..display.formatter import _t as _summary_t
             from ..display.formatter import display_width, resolve_summary_width
 
@@ -617,7 +659,7 @@ def main(argv: list[str] | None = None) -> int:
                         f"  {_msg('by_parser', lang)}{_msg('colon', lang)}",
                         [f"{k} {v}" for k, v in stats_p.items()],
                     )
-                parsed_logs_list = _as_parsed_logs(filtered_for_output)
+                parsed_logs_list = filtered_for_output
                 hint_jobname = getattr(args, "jobname", None)
                 if not hint_jobname:
                     # 单文件/目录输入通常没有显式 --jobname；从 source_path 的
@@ -631,7 +673,7 @@ def main(argv: list[str] | None = None) -> int:
                     _w.simplefilter("ignore", DeprecationWarning)
                     # stream=StringIO：禁止 print_summary 直接写 stdout，否则它自己
                     # 打印一遍、我们再把返回值拼进 output_text，等于同条警告两遍。
-                    summary_str = print_summary(
+                    summary_str = print_report_summary(
                         parsed_logs_list,
                         use_logger=False,
                         non_quiet=min_level != LogLevel.ERROR,
@@ -668,6 +710,10 @@ def main(argv: list[str] | None = None) -> int:
             _open_entries(entries_info, args)
 
         if args.subcmd == "check":
+            # 解析器崩溃默认只影响输出、不影响退出码（0.6.4 契约）；
+            # CI 需要把“解析失败”也当失败时显式打开 --fail-on-parse-error。
+            if getattr(args, "fail_on_parse_error", False) and any(r.parse_exception for r in results):
+                return 1
             fail_on = getattr(args, "fail_on", "error")
             if fail_on == "warning":
                 return 1 if (_has_errors() or _has_warnings()) else 0

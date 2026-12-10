@@ -14,7 +14,7 @@ import shlex as _shlex
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from ..core.models import LogLevel
 from ..version import __version__
@@ -31,7 +31,7 @@ __all__ = [
 ]
 
 #: 已注册的子命令名。裸路径规范化时，首个位置 token 命中这些名字就不插入 check。
-_SUBCMDS = frozenset({"check", "summary", "export", "explain", "demo", "cache", "doctor"})
+_SUBCMDS = frozenset({"check", "summary", "export", "explain", "cache", "doctor"})
 
 #: 顶层需要取值的选项。规范化扫描时不能把它们后面那个 token 当成位置参数。
 _OPTIONS_WITH_VALUE = frozenset(
@@ -47,6 +47,7 @@ _OPTIONS_WITH_VALUE = frozenset(
         "--max-entries",
         "--width",
         "--baseline",
+        "--write-report",
         "--completion",
         "--config",
     }
@@ -179,8 +180,16 @@ def _filter_by_level(entries: list[Any], min_level: LogLevel) -> list[Any]:
     return result
 
 
-def _add_common_args(parser: argparse.ArgumentParser, *, suppress: bool) -> None:
-    """添加公共参数；``suppress=True`` 时不给默认值（供子 parser 共用，避免覆盖）。"""
+def _add_common_args(
+    parser: argparse.ArgumentParser,
+    *,
+    suppress: bool,
+    include_editor: bool = True,
+    include_presentation: bool = True,
+    include_report: bool = True,
+    include_config: bool = True,
+) -> None:
+    """添加数据类公共参数；``suppress=True`` 时不给默认值（供子 parser 共用）。"""
     default = argparse.SUPPRESS if suppress else None
     parser.add_argument(
         "--lang",
@@ -206,7 +215,7 @@ def _add_common_args(parser: argparse.ArgumentParser, *, suppress: bool) -> None
         "--severity",
         choices=("error", "warning", "info", "all", "error+warning"),
         default=(argparse.SUPPRESS if suppress else "error+warning"),
-        help="仅展示/导出 ≥ 该严重度的条目（默认 error+warning）",
+        help="仅展示/导出 ≥ 该严重度的条目（默认 error+warning）；不影响 check 退出码",
     )
     parser.add_argument(
         "--root-file",
@@ -219,43 +228,46 @@ def _add_common_args(parser: argparse.ArgumentParser, *, suppress: bool) -> None
         default=default,
         help="目录模式的 jobname（默认取目录里首个带 \\documentclass 的 .tex）",
     )
-    parser.add_argument(
-        "--open",
-        dest="do_open",
-        action="store_true",
-        default=(argparse.SUPPRESS if suppress else False),
-        help="尝试对 ERROR 条目打开编辑器跳转（默认只开第一条）",
-    )
-    parser.add_argument(
-        "--open-all",
-        dest="open_all",
-        action="store_true",
-        default=(argparse.SUPPRESS if suppress else False),
-        help="--open 时打开所有 ERROR 条目（默认只开第一条）",
-    )
-    parser.add_argument(
-        "--editor",
-        default=(argparse.SUPPRESS if suppress else "auto"),
-        help='编辑器：auto | code | subl | nvim | gvim | custom:"code --goto %%f:%%l"',
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        default=(argparse.SUPPRESS if suppress else False),
-        help="仅打印 --open 将要执行的命令，不真的启动进程",
-    )
-    parser.add_argument(
-        "--max-entries",
-        type=int,
-        default=(argparse.SUPPRESS if suppress else None),
-        help="文本摘要每个分组最多展示 N 条（默认 10，0 表示不限制）",
-    )
-    parser.add_argument(
-        "--width",
-        type=int,
-        default=(argparse.SUPPRESS if suppress else None),
-        help="文本摘要版式宽度（默认 74；最小 40，供 PyTeXMK 按控制台宽度调整）",
-    )
+    if include_editor:
+        parser.add_argument(
+            "--open",
+            dest="do_open",
+            action="store_true",
+            default=(argparse.SUPPRESS if suppress else False),
+            help="尝试对 ERROR 条目打开编辑器跳转（默认只开第一条）",
+        )
+        parser.add_argument(
+            "--open-all",
+            dest="open_all",
+            action="store_true",
+            default=(argparse.SUPPRESS if suppress else False),
+            help="--open 时打开所有 ERROR 条目（默认只开第一条）",
+        )
+        parser.add_argument(
+            "--editor",
+            default=(argparse.SUPPRESS if suppress else "auto"),
+            help='编辑器：auto | code | subl | nvim | gvim | custom:"code --goto %%f:%%l"',
+        )
+        parser.add_argument(
+            "--dry-run",
+            action="store_true",
+            default=(argparse.SUPPRESS if suppress else False),
+            help="仅打印 --open 将要执行的命令，不真的启动进程",
+        )
+    if include_presentation:
+        parser.add_argument(
+            "--max-entries",
+            type=int,
+            default=(argparse.SUPPRESS if suppress else None),
+            help="文本摘要每个分组最多展示 N 条（默认 10，0 表示不限制）",
+        )
+        parser.add_argument(
+            "--width",
+            type=int,
+            default=(argparse.SUPPRESS if suppress else None),
+            help="文本摘要版式宽度（默认 74；最小 40，供 PyTeXMK 按控制台宽度调整）",
+        )
+    # --no-hints 也影响 JSON 的 hints 字段，因此导出命令单独保留它。
     parser.add_argument(
         "--no-hints",
         dest="no_hints",
@@ -263,36 +275,112 @@ def _add_common_args(parser: argparse.ArgumentParser, *, suppress: bool) -> None
         default=(argparse.SUPPRESS if suppress else False),
         help="不在摘要里追加可执行建议",
     )
+    if include_report:
+        parser.add_argument(
+            "--baseline",
+            type=Path,
+            default=(argparse.SUPPRESS if suppress else None),
+            help="上次的报告 JSON；只输出本次新增/变化的条目（用 --write-report 生成）",
+        )
+        parser.add_argument(
+            "--write-report",
+            type=Path,
+            default=(argparse.SUPPRESS if suppress else None),
+            help="额外写出完整 ParsedPipelineReport JSON（供 --baseline 使用）",
+        )
+    if include_config:
+        parser.add_argument(
+            "--config",
+            type=Path,
+            default=(argparse.SUPPRESS if suppress else None),
+            help="指定 pytexlogs.toml（默认从 cwd 向上发现，或 pyproject 的 [tool.pytexlogs]）",
+        )
+        parser.add_argument(
+            "--no-config",
+            dest="no_config",
+            action="store_true",
+            default=(argparse.SUPPRESS if suppress else False),
+            help="禁用项目配置发现",
+        )
+        parser.add_argument(
+            "--recursive",
+            action="store_true",
+            default=(argparse.SUPPRESS if suppress else False),
+            help="目录模式递归扫描子目录（只处理含 .log/.tex 的目录）",
+        )
+
+
+def _add_explain_args(parser: argparse.ArgumentParser) -> None:
+    """``explain`` 只保留真正影响 hint 的上下文参数。"""
     parser.add_argument(
-        "--baseline",
+        "--lang",
+        choices=("en", "zh"),
+        default=argparse.SUPPRESS,
+        help="摘要语言（zh / en），默认 zh",
+    )
+    parser.add_argument(
+        "--root-file",
         type=Path,
-        default=(argparse.SUPPRESS if suppress else None),
-        help="上次的报告 JSON；只输出本次新增/变化的条目",
+        default=argparse.SUPPRESS,
+        help="传给 hint 的主 .tex 路径（可选）",
+    )
+    parser.add_argument(
+        "--jobname",
+        default=argparse.SUPPRESS,
+        help="用于生成 hint 命令的 jobname（可选）",
     )
     parser.add_argument(
         "--config",
         type=Path,
-        default=(argparse.SUPPRESS if suppress else None),
-        help="指定 pytexlogs.toml（默认从 cwd 向上发现，或 pyproject 的 [tool.pytexlogs]）",
+        default=argparse.SUPPRESS,
+        help="指定 pytexlogs.toml（默认从 cwd 向上发现）",
     )
     parser.add_argument(
         "--no-config",
         dest="no_config",
         action="store_true",
-        default=(argparse.SUPPRESS if suppress else False),
+        default=argparse.SUPPRESS,
         help="禁用项目配置发现",
-    )
-    parser.add_argument(
-        "--recursive",
-        action="store_true",
-        default=(argparse.SUPPRESS if suppress else False),
-        help="目录模式递归扫描子目录（只处理含 .log/.tex 的目录）",
     )
 
 
 def _build_common_args(parser: argparse.ArgumentParser) -> None:
-    """添加非 --version 的公共参数（顶层带默认值）。"""
+    """顶层只展示全局选项；其余历史公共选项仍接受但隐藏，避免帮助膨胀。"""
     _add_common_args(parser, suppress=False)
+    visible = {"lang", "config", "no_config"}
+    for action in parser._actions:
+        if action.dest not in visible and action.dest not in {"help", "version", "completion"}:
+            action.help = argparse.SUPPRESS
+
+
+def _looks_like_path(token: str) -> bool:
+    """判断首个位置 token 是否更像路径而不是写错的子命令。
+
+    ``pytexlogs main.log`` 必须继续等价于 ``check main.log``；但 ``pytexlogs
+    badcmd`` 这种既不是已知子命令、也不像路径的裸词，应交给 argparse 报
+    ``invalid choice`` 并打印 help，而不是静默当成不存在的文件。
+    """
+    if token in {"-", "."}:
+        return True
+    if token.startswith((".", "~")) or "/" in token or "\\" in token:
+        return True
+    try:
+        if Path(token).exists():
+            return True
+    except OSError:
+        # 权限/路径过长等异常不应阻断参数解析，按“不是路径”处理。
+        pass
+    return Path(token).suffix.lower() in {
+        ".log",
+        ".blg",
+        ".tex",
+        ".aux",
+        ".bcf",
+        ".fls",
+        ".fdb_latexmk",
+        ".toc",
+        ".out",
+    }
 
 
 def _normalize_argv(argv: Sequence[str]) -> list[str]:
@@ -331,6 +419,12 @@ def _normalize_argv(argv: Sequence[str]) -> list[str]:
                 i += 1
                 continue
         if tok not in _SUBCMDS:
+            # 未知子命令：不补 check，交给 argparse 报 invalid choice 并触发
+            # HelpOnErrorArgumentParser 的 help；``--`` 之后的 token 一律按路径。
+            if not positional_only and not _looks_like_path(tok):
+                out.append(tok)
+                out.extend(argv[i + 1 :])
+                return out
             # 首个位置 token 是路径：插到 ``--`` 之前（无 ``--`` 时插在末尾），
             # 保证 ``--lang en -- main.log`` 变成 ``--lang en check -- main.log``。
             out.insert(dash_index if dash_index is not None else len(out), "check")
@@ -342,9 +436,16 @@ def _normalize_argv(argv: Sequence[str]) -> list[str]:
     return out
 
 
+class HelpOnErrorArgumentParser(argparse.ArgumentParser):
+    """参数错误时在 stderr 追加出错层级的完整 help，保留原 exit code 2。"""
+
+    def error(self, message: str) -> NoReturn:
+        self.exit(2, f"{self.prog}: error: {message}\n\n{self.format_help()}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """构建完整的 CLI 参数解析器。"""
-    parser = argparse.ArgumentParser(
+    parser = HelpOnErrorArgumentParser(
         prog="pytexlogs",
         description="PyTeXLogs: LaTeX 工具日志解析 CLI（零第三方硬依赖）。",
         epilog=(
@@ -363,7 +464,20 @@ def build_parser() -> argparse.ArgumentParser:
     _build_common_args(parser)
     common_parent = argparse.ArgumentParser(add_help=False)
     _add_common_args(common_parent, suppress=True)
-    sub = parser.add_subparsers(dest="subcmd", metavar="<subcmd>")
+    export_parent = argparse.ArgumentParser(add_help=False)
+    _add_common_args(
+        export_parent,
+        suppress=True,
+        include_editor=False,
+        include_presentation=False,
+    )
+    explain_parent = argparse.ArgumentParser(add_help=False)
+    _add_explain_args(explain_parent)
+    sub = parser.add_subparsers(
+        dest="subcmd",
+        metavar="<subcmd>",
+        parser_class=HelpOnErrorArgumentParser,
+    )
 
     def _add_positional(subp: argparse.ArgumentParser) -> None:
         subp.add_argument(
@@ -381,6 +495,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="命中所选严重度时返回 1（默认 error）",
     )
     p_check.add_argument(
+        "--fail-on-parse-error",
+        action="store_true",
+        help="存在解析器异常（parse_exception）时也返回 1；默认只按条目错误返回",
+    )
+    p_check.add_argument(
         "--show-ignored",
         action="store_true",
         help="把被 ignore 规则过滤的条目统计输出到 stderr",
@@ -389,14 +508,14 @@ def build_parser() -> argparse.ArgumentParser:
     _add_positional(p_summary)
     p_export = sub.add_parser(
         "export",
-        help="导出 JSON/CSV/SARIF（默认 stdout，--format 覆盖）",
-        parents=[common_parent],
+        help="导出 JSON/CSV/SARIF（默认 text，机器格式需 --format）",
+        parents=[export_parent],
     )
     _add_positional(p_export)
     p_explain = sub.add_parser(
         "explain",
         help="查询某条日志文本对应的可执行建议（hint）",
-        parents=[common_parent],
+        parents=[explain_parent],
     )
     p_explain.add_argument("text", nargs="*", help="日志文本片段")
     p_explain.add_argument(
@@ -405,17 +524,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=argparse.SUPPRESS,
         help="日志来源工具；限定旧提示表，避免 Biber 的 WARN - 命中 LaTeX 警告",
     )
-    sub.add_parser("demo", help="跑独立库内置演示（integration_demo.run_demo）")
-
-    p_cache = sub.add_parser("cache", help="管理解析缓存（info / clear / prune）")
-    cache_sub = p_cache.add_subparsers(dest="cache_cmd", metavar="<action>", required=True)
+    p_cache = sub.add_parser("cache", help="管理解析缓存（info / clear）")
+    cache_sub = p_cache.add_subparsers(
+        dest="cache_cmd",
+        metavar="<action>",
+        required=True,
+        parser_class=HelpOnErrorArgumentParser,
+    )
     p_cache_info = cache_sub.add_parser("info", help="查看缓存目录、文件数、体积与上限")
     p_cache_info.add_argument("--json", action="store_true", help="输出 JSON")
     p_cache_clear = cache_sub.add_parser("clear", help="清空缓存（必须显式 --yes）")
     p_cache_clear.add_argument("--yes", action="store_true", help="确认删除，缺省只预览")
     p_cache_clear.add_argument("--json", action="store_true", help="输出 JSON")
-    p_cache_prune = cache_sub.add_parser("prune", help="按体积/数量上限淘汰最旧缓存")
-    p_cache_prune.add_argument("--json", action="store_true", help="输出 JSON")
 
     p_doctor = sub.add_parser("doctor", help="检查 Python / TeX / 缓存 / parser 环境")
     p_doctor.add_argument("--probe", action="store_true", help="运行找到的 TeX 工具 --version（5 秒超时）")

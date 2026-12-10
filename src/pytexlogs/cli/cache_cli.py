@@ -1,4 +1,4 @@
-"""``pytexlogs cache`` 子命令：查看、清理与裁剪解析缓存。"""
+"""``pytexlogs cache`` 子命令：查看与清理解析缓存。"""
 
 from __future__ import annotations
 
@@ -26,8 +26,6 @@ _TEXT: dict[str, dict[str, str]] = {
         "cleared": "已删除 {n} 个缓存文件，释放 {size}",
         "would_clear": "将删除 {n} 个缓存文件（{size}）；确认请加 --yes",
         "nothing": "缓存目录为空",
-        "pruned": "已淘汰 {n} 个缓存文件，释放 {size}",
-        "prune_noop": "缓存未超过上限，无需淘汰",
         "unknown": "未知 cache 动作：{action}",
     },
     "en": {
@@ -42,8 +40,6 @@ _TEXT: dict[str, dict[str, str]] = {
         "cleared": "removed {n} cache files, freed {size}",
         "would_clear": "would remove {n} cache files ({size}); pass --yes to confirm",
         "nothing": "cache directory is empty",
-        "pruned": "evicted {n} cache files, freed {size}",
-        "prune_noop": "cache is within limits, nothing to evict",
         "unknown": "unknown cache action: {action}",
     },
 }
@@ -168,31 +164,6 @@ def run_cache(args: Any, lang: str) -> int:
                     size=_human(max(0, before["bytes"] - after["bytes"])),
                 )
             )
-        return 0
-
-    if action == "prune":
-        before = _snapshot()
-        parse_cache._prune(parse_cache.cache_dir())  # noqa: SLF001 - 与库内同一套淘汰逻辑
-        after = _snapshot()
-        evicted = before["files"] - after["files"]
-        freed = max(0, before["bytes"] - after["bytes"])
-        if as_json:
-            print(
-                json.dumps(
-                    {
-                        "evicted": evicted,
-                        "freed_bytes": freed,
-                        "before": before,
-                        "after": after,
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                )
-            )
-        elif evicted:
-            print(_t(lang, "pruned", n=evicted, size=_human(freed)))
-        else:
-            print(_t(lang, "prune_noop"))
         return 0
 
     print(_t(lang, "unknown", action=action), flush=True)

@@ -7,7 +7,7 @@ from .formatter import (
     format_editor_jumps,
     set_summary_language,
 )
-from .printer import format_footer, log_editor_jumps, print_summary, show_log_entries
+from .printer import format_footer, log_editor_jumps, print_report_summary, print_summary, show_log_entries
 
 __all__ = [
     "CATEGORY_LABEL",
@@ -16,6 +16,7 @@ __all__ = [
     "format_editor_jumps",
     "format_footer",
     "log_editor_jumps",
+    "print_report_summary",
     "print_summary",
     "set_summary_language",
     "show_log_entries",

@@ -33,7 +33,6 @@ from .formatter import (
     _strip_rich_markup,
     _t,
     resolve_summary_width,
-    set_summary_language,
 )
 
 logger = logging.getLogger(__name__)
@@ -171,13 +170,14 @@ def print_summary(
         root_file: 可选主 ``.tex`` 路径；子文件条目不能自己充当项目根文件。
         width: 版式宽度；``None`` 沿用 :data:`SUMMARY_TOTAL_LEN`（74）。PyTeXMK 等
             调用方可按自身控制台宽度传入，小于 ``MIN_SUMMARY_WIDTH`` 时自动收敛。
+        language / translate_fn: 仅本次渲染临时覆盖当前上下文的语言/翻译函数；
+            返回前恢复，线程或协程并发调用不会互相串语言。
     """
-    prev_lang: str | None = None
-    prev_tfn: Callable[[str], str] | None = None
+    lang_token: Any = None
+    tfn_token: Any = None
     if language is not None or translate_fn is not None:
-        prev_lang = _formatter._LANG
-        prev_tfn = _formatter._TRANSLATE_FN
-        set_summary_language(language or _formatter._LANG, translate_fn=translate_fn)
+        lang_token = _formatter._LANG.set((language or _formatter._LANG.get()).lower())
+        tfn_token = _formatter._TRANSLATE_FN.set(translate_fn)
 
     def _out(markup: str, plain: str) -> None:
         if stream is not None:
@@ -278,7 +278,7 @@ def print_summary(
                             jobname=jobname,
                             root_file=root_file,
                             tool_name=entry_tools.get(id(entry)),
-                            language=_formatter._LANG,
+                            language=_formatter._LANG.get(),
                         )
                         if hint is not None:
                             if hint_style == "full":
@@ -358,9 +358,23 @@ def print_summary(
 
         return "\n".join(output_lines)
     finally:
-        if prev_lang is not None:
-            _formatter._LANG = prev_lang
-            _formatter._TRANSLATE_FN = prev_tfn
+        if lang_token is not None:
+            _formatter._LANG.reset(lang_token)
+        if tfn_token is not None:
+            _formatter._TRANSLATE_FN.reset(tfn_token)
+
+
+def print_report_summary(
+    reports: list[ToolResultReport],
+    *args: Any,
+    **kwargs: Any,
+) -> str:
+    """直接接收报告模型（``ToolResultReport``）的摘要入口。
+
+    旧 ``print_summary`` 仍接收 ``ParsedLog``；本函数只负责把报告条目归一成
+    展示条目，参数原样透传，保证 engine/CLI 不再各自复制转换逻辑。
+    """
+    return print_summary([_parsed_log_from_report(report) for report in reports], *args, **kwargs)
 
 
 def _entry_as_log_entry(entry: LogEntry | ReportEntry) -> LogEntry:
