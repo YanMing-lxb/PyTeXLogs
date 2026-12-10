@@ -149,7 +149,8 @@ def test_subcommands_and_version_unaffected(main_log: Path) -> None:
 
     rc, out, _ = _run(["--help"])
     assert rc == 0
-    assert all(name in out for name in ("check", "summary", "export", "demo"))
+    assert all(name in out for name in ("check", "summary", "export"))
+    assert "demo" not in out
 
     rc, out, _ = _run([])
     assert rc == 0 and "check" in out

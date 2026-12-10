@@ -29,7 +29,20 @@ def test_a():
 
 def test_b():
     c, o, e = _R(["--help"])
-    assert c == 0 and all(x in o for x in ["check", "summary", "export", "demo"])
+    assert c == 0 and all(x in o for x in ["check", "summary", "export"]) and "demo" not in o
+
+
+def test_top_level_help_only_advertises_global_options():
+    c, o, _e = _R(["--help"])
+    assert c == 0
+    for hidden in ("[--format", "[--severity", "[--open", "[--width", "[--baseline"):
+        assert hidden not in o
+
+
+def test_export_rejects_editor_options():
+    c, _o, e = _R(["export", str(_S), "--open"])
+    assert c == 2
+    assert "unrecognized arguments" in e
 
 
 def test_c():
@@ -66,8 +79,14 @@ def test_h():
 
 
 def test_i():
-    c, o, e = _R(["demo"])
-    assert c == 0
+    c, _o, _e = _R(["demo"])
+    assert c == 2
+
+
+def test_explain_rejects_irrelevant_output_options():
+    c, _o, e = _R(["explain", "Missing character", "--format", "json"])
+    assert c == 2
+    assert "unrecognized arguments" in e
 
 
 def test_j():

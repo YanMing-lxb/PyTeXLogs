@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -54,22 +53,10 @@ def test_cache_clear_requires_yes(
     assert not any(path.exists() for path in files)
 
 
-def test_cache_prune_evicts_oldest(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv("PYTEXLOGS_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.setattr(parse_cache, "_MAX_FILES", 128)
-    monkeypatch.setattr(parse_cache, "_DEFAULT_MAX_BYTES", 1000)
-    monkeypatch.delenv("PYTEXLOGS_CACHE_MAX_MB", raising=False)
-    files = _write_cache(3, 600)
-    for index, path in enumerate(files):
-        stamp = 1_700_000_000 + index
-        os.utime(path, (stamp, stamp))
-
-    assert main(["cache", "prune", "--json"]) == 0
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["evicted"] == 2
-    assert [path.name for path in sorted(parse_cache.cache_dir().glob("*.json"))] == ["2.json"]
+def test_cache_prune_removed(capsys: pytest.CaptureFixture[str]) -> None:
+    """prune 已从用户 CLI 移除；自动淘汰仍由 parse_cache 内部完成。"""
+    assert main(["cache", "prune", "--json"]) == 2
+    assert "invalid choice" in capsys.readouterr().err
 
 
 def test_doctor_json_ok(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

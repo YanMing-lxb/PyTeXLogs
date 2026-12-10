@@ -1,4 +1,4 @@
-"""Task 6: CLI 端到端测试（覆盖 check/summary/export/demo 4 子命令 + TR-6.1~6.5）。"""
+"""Task 6: CLI 端到端测试（覆盖 check/summary/export 子命令 + TR-6.1~6.5）。"""
 
 import json
 import subprocess
@@ -35,11 +35,12 @@ class TestVersionHelp:
         assert _version.__version__ in r.stdout
 
     def test_help_lists_subcmds(self):
-        """B2/TR-6.2: --help 列出 check/summary/export/demo 四字命令字样。"""
+        """B2/TR-6.2: --help 列出 check/summary/export 三个核心子命令字样。"""
         r = _run_cli("--help")
         assert r.returncode == 0, f"stderr={r.stderr}"
-        for name in ("check", "summary", "export", "demo"):
+        for name in ("check", "summary", "export"):
             assert name in r.stdout, f"help 输出缺少子命令 {name!r}"
+        assert "demo" not in r.stdout
 
 
 class TestCheckSubcommand:
@@ -96,13 +97,13 @@ class TestExportSubcommand:
         assert driver.get("name") == "pytexlogs", f"driver.name={driver.get('name')!r}"
 
 
-class TestDemoSubcommand:
-    """B6: demo 子命令。"""
+class TestDemoRemoved:
+    """B6: demo 已从用户 CLI 移除，仅保留库内 integration_demo。"""
 
-    def test_demo_ok(self):
-        """B6: demo 子命令 exitcode=0。"""
+    def test_demo_not_exposed(self):
         r = _run_cli("demo")
-        assert r.returncode == 0, f"demo 失败：stdout={r.stdout}\nstderr={r.stderr}"
+        assert r.returncode == 2
+        assert "invalid choice" in r.stderr
 
 
 class TestEditorOpen:
