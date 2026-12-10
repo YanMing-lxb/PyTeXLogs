@@ -8,8 +8,6 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
 
-from ..utils.encoding import read_log_text
-
 #: 严重程度排序：数字越小越严重（ERROR 最靠前）。
 #: 定义在模块级而非每次比较时重建，避免排序时的字典构造开销。
 _SEVERITY_RANK: dict[LogLevel, int]
@@ -115,6 +113,11 @@ class ParsedLog(_EntryHolder):
 class BaseLogParser(ABC):
     """日志解析器抽象基类：定义 parse/parse_file 接口与编码兜底读取。"""
 
+    #: 解析结果是否只取决于日志文本本身。为 ``True`` 时 ``parse_file`` 会读写
+    #: :mod:`pytexlogs.core.parse_cache` 的磁盘缓存；会额外读取同目录其它文件的
+    #: 解析器（Biber 读 ``.bcf``、Glossaries 读兄弟日志）必须保持 ``False``。
+    cacheable: bool = False
+
     def __init__(self, root_file: str | None = None) -> None:
         """初始化 BaseLogParser：缓存 root_file。"""
         self.root_file: str = root_file or ""
@@ -125,27 +128,91 @@ class BaseLogParser(ABC):
         """解析日志字符串，返回 ParsedLog（由子类实现）。"""
         ...
 
+    def _normalize_raw_text(self, text: str) -> str:
+        """解析前与缓存命中后共用的文本预处理钩子；默认不改写。"""
+        return text
+
+    @staticmethod
+    def _same_stat(first: Any | None, second: Any | None) -> bool:
+        """判断两次 stat 是否仍指向同一版本的日志内容。"""
+        return (
+            first is not None
+            and second is not None
+            and first.st_size == second.st_size
+            and first.st_mtime_ns == second.st_mtime_ns
+        )
+
     def parse_file(self, log_path: str | Path, root_file: str | None = None) -> ParsedLog:
         """读取日志文件并委托 parse 方法解析，多编码兜底。"""
         path = Path(log_path)
         if not path.exists():
             return ParsedLog(source_path=str(path))
-        text = self._read_log_text(path)
+        root = root_file or self.root_file
+        cache_id = f"{type(self).__module__}.{type(self).__qualname__}"
+        cache_stat: Any | None = None
+        text: str | None = None
+        if self.cacheable:
+            try:
+                cache_stat = path.stat()
+            except OSError:
+                cache_stat = None
+        if self.cacheable and cache_stat is not None:
+            from .parse_cache import load
+
+            cached = load(path, root_file=root, parser_id=cache_id, stat_result=cache_stat)
+            if cached is not None:
+                # 缓存不保存 raw_text：命中后仍按原逻辑读一次文件，并复用
+                # 解析器的文本归一化，保证 CRLF/BOM 语义与冷解析一致。
+                text = self._read_log_text(path)
+                try:
+                    after_read = path.stat()
+                except OSError:
+                    after_read = None
+                if self._same_stat(cache_stat, after_read):
+                    cached.raw_text = self._normalize_raw_text(text)
+                    return cached
+                # 文件在 stat 与读取之间发生变化：丢弃这次命中，按当前文本重解析；
+                # 本轮不再写缓存，避免把“旧文本 + 新 stat”拼成一条错误缓存。
+                cache_stat = None
+                text = self._read_log_text(path)
+        if text is None:
+            text = self._read_log_text(path)
         # 让解析器在 parse 期间能看到真实日志路径：Biber 用它找同目录 .bcf，
         # Glossaries 用它区分 .glg/.ilg，其它 parser 用它推导 source_path。
         self._source_path_hint = str(path)
         try:
-            result = self.parse(text, root_file or self.root_file)
+            result = self.parse(text, root)
         finally:
             with suppress(AttributeError):
                 delattr(self, "_source_path_hint")
         if result is None:
             raise TypeError(f"{type(self).__name__}.parse() 返回 None；必须返回 ParsedLog")
         result.source_path = str(path)
+        if self.cacheable and cache_stat is not None:
+            try:
+                after_parse = path.stat()
+            except OSError:
+                after_parse = None
+            if self._same_stat(cache_stat, after_parse):
+                from .parse_cache import store
+
+                store(
+                    path,
+                    root_file=root,
+                    parser_id=cache_id,
+                    result=result,
+                    stat_result=cache_stat,
+                )
         return result
 
     def _read_log_text(self, log_path: str | Path) -> str:
-        """读取日志文本；编码候选与兜底策略统一由 :func:`utils.encoding.read_log_text` 维护。"""
+        """读取日志文本；编码候选与兜底策略统一由 :func:`utils.encoding.read_log_text` 维护。
+
+        ``utils.encoding`` 顶层会拉 ``logging``（约 14 ms），而它只在真正读文件时才
+        需要；放到函数内，纯内存解析与 CLI 快速路径就不必付这笔导入成本。
+        """
+        from ..utils.encoding import read_log_text
+
         return read_log_text(log_path)
 
 

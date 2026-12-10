@@ -161,6 +161,46 @@ _ENTRY_START_PATTERNS: tuple[re.Pattern[str], ...] = (
 #: 错误行候选模式（两种写法：`file.tex:12: msg` 与 `! msg`）。
 _ERROR_PATTERNS: tuple[re.Pattern[str], ...] = (latex_error_re1, latex_error_re2)
 
+#: ``file.tex:12:`` 形态的廉价前置判断：只有含 ``:数字:`` 的行才值得跑错误正则。
+_ERROR_LINE_HINT = re.compile(r":\d+:")
+
+#: 条目起始行的粗筛前缀。命中其一（或 ``!`` / ``Missing character`` / 错误行）才进入精确匹配。
+_ENTRY_START_PREFIXES: tuple[str, ...] = (
+    "LaTeX",
+    "Class ",
+    "Package ",
+    "Module ",
+    "No file ",
+    "## Warning",
+    "Underfull",
+)
+
+
+def _looks_like_entry_start(line: str) -> bool:
+    """O(1) 粗筛：该行是否**可能**是条目开头（允许假阳性，不允许假阴性）。
+
+    日志里绝大多数行是缩进的宏包输出，``_parse_line`` 每条正则都试一遍会在
+    3.4 MB 日志上产生上百万次 ``re.match``。先用字符/前缀判断把普通行挡掉，
+    只有命中的少数行才跑精确正则，输出结果不变。
+    """
+    if not line:
+        return False
+    if line[0] == "!":
+        return True
+    if line.startswith(_ENTRY_START_PREFIXES):
+        return True
+    if "Missing character" in line:
+        return True
+    return ":" in line and _ERROR_LINE_HINT.search(line) is not None
+
+
+def _entry_start_matches(line: str) -> bool:
+    """粗筛通过后再跑 ``_ENTRY_START_PATTERNS``，保证与逐条匹配完全等价。"""
+    if not _looks_like_entry_start(line):
+        return False
+    return any(pat.match(line) for pat in _ENTRY_START_PATTERNS)
+
+
 #: 坏盒子（overfull/underfull box）的候选模式 + 该模式是否算 overfull。
 _BAD_BOX_PATTERNS: tuple[tuple[re.Pattern[str], bool], ...] = (
     (overfull_box_re, True),
@@ -174,6 +214,9 @@ _BAD_BOX_PATTERNS: tuple[tuple[re.Pattern[str], bool], ...] = (
 
 class LatexLogParser(BaseLogParser):
     """LaTeX .log 日志解析器（兼容旧 API）。"""
+
+    #: LaTeX 解析结果只取决于日志文本与 root_file，可安全参与磁盘缓存。
+    cacheable = True
 
     def __init__(self, root_file: str | None = None, quiet: bool = False) -> None:
         """初始化 LatexLogParser（新）：调用父类并设置 latex 默认工具元数据。"""
@@ -203,6 +246,12 @@ class LatexLogParser(BaseLogParser):
         """兼容旧 API：接收行列表，委托给 parse。"""
         return self.parse("\n".join(lines), root_file=root_file)
 
+    def _normalize_raw_text(self, log_text: str) -> str:
+        """统一去 BOM、CRLF 与单独 CR，供冷解析和缓存命中共用。"""
+        # 调用方直接传文本（captured_outputs / subprocess.stdout）时，文件读取层的
+        # utf-8-sig 兜底不生效，这里在解析前统一去 BOM 与 CRLF，避免首行锚定漏匹配。
+        return log_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "")
+
     def parse(self, log_text: str, root_file: str | None = None) -> ParsedLog:
         """解析 LaTeX .log 文本并返回 ParsedLog。"""
         if root_file:
@@ -210,9 +259,7 @@ class LatexLogParser(BaseLogParser):
         elif not self.root_file:
             self.root_file = "main.tex"
 
-        # 调用方直接传文本（captured_outputs / subprocess.stdout）时，文件读取层的
-        # utf-8-sig 兜底不生效，这里在解析前统一去 BOM 与 CRLF，避免首行锚定漏匹配。
-        log_text = log_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "")
+        log_text = self._normalize_raw_text(log_text)
 
         # root 目录只在 parse 开头算一次，避免每次取当前文件都重建 pathlib 对象。
         self._root_dir = str(Path(self.root_file).parent)
@@ -395,11 +442,7 @@ class LatexLogParser(BaseLogParser):
                 self._parse_file_stack(line)
                 return
 
-            is_new_entry_start = False
-            for pat in _ENTRY_START_PATTERNS:
-                if pat.match(line):
-                    is_new_entry_start = True
-                    break
+            is_new_entry_start = _entry_start_matches(line)
             bad_box = self._match_bad_box(line)
             self._pending_bad_box = bad_box
             if not is_new_entry_start and bad_box is None:
@@ -418,10 +461,13 @@ class LatexLogParser(BaseLogParser):
             self.inside_error = False
 
         error_match = None
-        for pattern in _ERROR_PATTERNS:
-            error_match = pattern.match(line)
-            if error_match:
-                break
+        # ``file.tex:12:`` 与 ``!`` 之外的行不可能命中错误正则：先做 O(1) 判断，
+        # 避免普通宏包输出行也逐条跑正则（3.4 MB 日志上每题约省 10 万次匹配）。
+        if line[:1] == "!" or ":" in line:
+            for pattern in _ERROR_PATTERNS:
+                error_match = pattern.match(line)
+                if error_match:
+                    break
         if error_match:
             if self.current_result and self.current_result.get("type") is not None:
                 self._flush_current()
@@ -443,7 +489,7 @@ class LatexLogParser(BaseLogParser):
             self.inside_error = True
             return
 
-        undef_match = undefined_reference_re.match(line)
+        undef_match = undefined_reference_re.match(line) if line.startswith("LaTeX Warning: ") else None
         if undef_match:
             ref_type, label, line_num = undef_match.groups()  # type: ignore[assignment]
             if self.current_result and self.current_result.get("type") is not None:
@@ -474,7 +520,7 @@ class LatexLogParser(BaseLogParser):
                 or not line
                 or self._is_stack_line(line)
                 or line.lstrip().startswith("Missing character:")
-                or any(pat.match(line) for pat in _ENTRY_START_PATTERNS)
+                or _entry_start_matches(line)
             )
             if closes_buffer:
                 self._record_missing_character(_join_wrapped_parts(self._missing_char_buffer))
@@ -486,8 +532,8 @@ class LatexLogParser(BaseLogParser):
                     self._missing_char_buffer = []
                 return
 
-        miss_match = missing_char_re.match(line)
-        if miss_match or line.lstrip().startswith("Missing character:"):
+        miss_match = missing_char_re.match(line) if "Missing character" in line else None
+        if miss_match or ("Missing character" in line and line.lstrip().startswith("Missing character:")):
             if self.current_result and self.current_result.get("type") is not None:
                 self._flush_current()
             self.current_result = _TempEntry(
@@ -516,7 +562,7 @@ class LatexLogParser(BaseLogParser):
 
         extra_match = None
 
-        extra_match = class_warning_info_re.match(line)
+        extra_match = class_warning_info_re.match(line) if line.startswith("Class ") else None
         if extra_match:
             _cls_name, _msg, line_num = extra_match.groups()  # type: ignore[assignment]
             if self.current_result and self.current_result.get("type") is not None:
@@ -531,7 +577,7 @@ class LatexLogParser(BaseLogParser):
             self.search_empty_line = False
             return
 
-        extra_match = font_warning_re.match(line)
+        extra_match = font_warning_re.match(line) if line.startswith("LaTeX Font Warning") else None
         if extra_match:
             _font_msg, line_num = extra_match.groups()  # type: ignore[assignment]
             if self.current_result and self.current_result.get("type") is not None:
@@ -546,7 +592,7 @@ class LatexLogParser(BaseLogParser):
             self.search_empty_line = False
             return
 
-        extra_match = nag_package_sense_re.match(line)
+        extra_match = nag_package_sense_re.match(line) if line.startswith("Package nag Warning") else None
         if extra_match:
             _nag_msg, line_num = extra_match.groups()  # type: ignore[assignment]
             if self.current_result and self.current_result.get("type") is not None:
@@ -561,7 +607,7 @@ class LatexLogParser(BaseLogParser):
             self.search_empty_line = False
             return
 
-        extra_match = marginpar_warning_re.match(line)
+        extra_match = marginpar_warning_re.match(line) if line.startswith("LaTeX Warning: Marginpar") else None
         if extra_match:
             if self.current_result and self.current_result.get("type") is not None:
                 self._flush_current()
@@ -575,7 +621,7 @@ class LatexLogParser(BaseLogParser):
             self.search_empty_line = False
             return
 
-        extra_match = hyphenation_warning_re.match(line)
+        extra_match = hyphenation_warning_re.match(line) if line.startswith("Underfull") and "badness" in line else None
         if extra_match:
             badness = extra_match.group(1)
             if self.current_result and self.current_result.get("type") is not None:
@@ -591,7 +637,7 @@ class LatexLogParser(BaseLogParser):
             self._underfull_boxes += 1
             return
 
-        extra_match = makeindex_warning_re.match(line)
+        extra_match = makeindex_warning_re.match(line) if line.startswith("## Warning") else None
         if extra_match:
             msg = extra_match.group(1)
             if self.current_result and self.current_result.get("type") is not None:
@@ -606,7 +652,7 @@ class LatexLogParser(BaseLogParser):
             self.search_empty_line = False
             return
 
-        extra_match = undefined_label_multi_re.match(line)
+        extra_match = undefined_label_multi_re.match(line) if line.startswith("LaTeX Warning:") else None
         if extra_match:
             if self.current_result and self.current_result.get("type") is not None:
                 self._flush_current()
@@ -622,7 +668,7 @@ class LatexLogParser(BaseLogParser):
             self.search_empty_line = False
             return
 
-        extra_match = rerun_get_cross_references_re.match(line)
+        extra_match = rerun_get_cross_references_re.match(line) if line.startswith("LaTeX Warning:") else None
         if extra_match:
             if self.current_result and self.current_result.get("type") is not None:
                 self._flush_current()
@@ -636,7 +682,7 @@ class LatexLogParser(BaseLogParser):
             self.search_empty_line = False
             return
 
-        extra_match = rerun_to_get_citations_re.match(line)
+        extra_match = rerun_to_get_citations_re.match(line) if line.startswith(("Package ", "LaTeX Warning:")) else None
         if extra_match:
             if self.current_result and self.current_result.get("type") is not None:
                 self._flush_current()
@@ -653,7 +699,7 @@ class LatexLogParser(BaseLogParser):
         # 通用 Package 分支放在 nag / rerun 之后：``package_warning_info_re``
         # 能匹配任意 ``Package <name> Warning``，若提前执行会吞掉 nag 提示与
         # biblatex 的 ``(re)run Biber`` 专用分支。
-        extra_match = package_warning_info_re.match(line)
+        extra_match = package_warning_info_re.match(line) if line.startswith("Package ") else None
         if extra_match:
             _pkg_name, _pkg_msg, line_num = extra_match.groups()  # type: ignore[assignment]
             if self.current_result and self.current_result.get("type") is not None:
@@ -668,7 +714,7 @@ class LatexLogParser(BaseLogParser):
             self.search_empty_line = False
             return
 
-        extra_match = no_file_bbl_re.match(line)
+        extra_match = no_file_bbl_re.match(line) if line.startswith("No file ") else None
         if extra_match:
             if self.current_result and self.current_result.get("type") is not None:
                 self._flush_current()
@@ -685,7 +731,7 @@ class LatexLogParser(BaseLogParser):
         # 通用 Class/Package/LaTeX 告警放在专用分支之后：否则 latex_warn_re 会
         # 提前吞掉上面的 font/nag/marginpar/undefined-label/rerun 分支，使专用
         # 结构化文案永远不可达。
-        warn_match = latex_warn_re.match(line)
+        warn_match = latex_warn_re.match(line) if line.startswith(("Class ", "Package ", "Module ", "LaTeX")) else None
         if warn_match:
             if self.current_result and self.current_result.get("type") is not None:
                 self._flush_current()

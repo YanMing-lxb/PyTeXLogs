@@ -1,0 +1,262 @@
+"""解析结果磁盘缓存：同一日志文件未改动时复用上次的解析结果。
+
+设计约束：
+
+- **只缓存纯函数型解析器**（默认关闭，由解析器类显式声明 ``cacheable = True``）。
+  例如 LaTeX 解析结果只取决于日志文本本身；会读取同目录其它文件的解析器
+  （Biber 读 ``.bcf``、Glossaries 读兄弟日志）不参与缓存，避免读到过期结果。
+- **键包含文件指纹**：绝对路径 + ``mtime_ns`` + 大小 + 解析器类名 + ``root_file``
+  + 缓存 schema + pytexlogs 版本；任一变化都会重新解析。
+- **只缓存条目与元数据，不缓存 ``raw_text``**：命中后仍按原逻辑读文件，
+  保证 ``ParsedLog.raw_text`` 语义不变，缓存文件也不会随日志体积膨胀。
+- **失败即降级**：任何 IO / 反序列化异常都当作未命中，不影响正常解析。
+
+开关：``PYTEXLOGS_NO_CACHE=1`` 关闭；``PYTEXLOGS_CACHE_DIR`` 覆盖缓存目录；
+``PYTEXLOGS_CACHE_MIN_KB`` 设置写缓存的最小日志体积（默认 128 KB，读取不受限）；
+``PYTEXLOGS_CACHE_MAX_MB`` 设置缓存总体积上限（默认 64 MB，0 表示不限制）。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from stat import S_ISREG
+from typing import Any
+
+from ..version import __version__
+from .models import LogEntry, ParsedLog, level_from_value
+
+__all__ = ["CACHE_SCHEMA", "cache_dir", "cache_enabled", "clear_cache", "load", "store"]
+
+#: 缓存格式版本；条目结构变化时递增，旧缓存自然失效。
+CACHE_SCHEMA = 3
+
+#: 缓存文件数量上限；超出后按修改时间删除最旧的部分。
+_MAX_FILES = 128
+
+#: 缓存总体积上限（字节）；超出后同样按修改时间淘汰。
+_DEFAULT_MAX_BYTES = 64 * 1024 * 1024
+
+#: 小于该体积的日志不写缓存：写入开销接近甚至超过一次重解析。
+_DEFAULT_MIN_BYTES = 128 * 1024
+
+
+def _env_int(name: str) -> int | None:
+    """读取整数环境变量；未设置、空串或格式非法都返回 ``None``。"""
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
+def cache_min_bytes() -> int:
+    """返回写缓存的最小日志体积（字节）；负数或非法值回到默认值。"""
+    value = _env_int("PYTEXLOGS_CACHE_MIN_KB")
+    if value is None or value < 0:
+        return _DEFAULT_MIN_BYTES
+    return value * 1024
+
+
+def cache_max_bytes() -> int:
+    """返回缓存总体积上限（字节）；``0`` 表示不限制，负数或非法值回到默认值。"""
+    value = _env_int("PYTEXLOGS_CACHE_MAX_MB")
+    if value is None or value < 0:
+        return _DEFAULT_MAX_BYTES
+    return value * 1024 * 1024
+
+
+def cache_enabled() -> bool:
+    """是否启用解析缓存（环境变量可整体关闭）。"""
+    return not os.environ.get("PYTEXLOGS_NO_CACHE")
+
+
+def cache_dir() -> Path:
+    """返回缓存目录（可用 ``PYTEXLOGS_CACHE_DIR`` 覆盖）。"""
+    override = os.environ.get("PYTEXLOGS_CACHE_DIR")
+    if override:
+        return Path(override)
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    elif sys.platform == "darwin":
+        base = str(Path.home() / "Library" / "Caches")
+    else:
+        base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "pytexlogs" / "parse"
+
+
+def _signature(path: Path, root_file: str, parser_id: str, stat_result: os.stat_result) -> dict[str, Any]:
+    return {
+        "schema": CACHE_SCHEMA,
+        "version": __version__,
+        "parser": parser_id,
+        "root": root_file,
+        "path": str(path.resolve()),
+        "mtime_ns": stat_result.st_mtime_ns,
+        "size": stat_result.st_size,
+    }
+
+
+def _cache_file(signature: dict[str, Any]) -> Path:
+    digest = hashlib.sha256(json.dumps(signature, sort_keys=True).encode("utf-8")).hexdigest()
+    return cache_dir() / f"{digest[:32]}.json"
+
+
+def _same_stat(first: os.stat_result, second: os.stat_result) -> bool:
+    """只比较能标识日志内容版本的字段；路径由调用方固定。"""
+    return first.st_size == second.st_size and first.st_mtime_ns == second.st_mtime_ns
+
+
+def load(
+    path: str | Path,
+    *,
+    root_file: str,
+    parser_id: str,
+    stat_result: os.stat_result | None = None,
+) -> ParsedLog | None:
+    """尝试读取缓存；未命中或任何异常都返回 ``None``。
+
+    ``stat_result`` 由调用方在读取日志前捕获；缓存命中前会再次校验，
+    避免文件在读取期间被改写后仍返回旧条目。
+    """
+    if not cache_enabled():
+        return None
+    try:
+        p = Path(path)
+        current_stat = p.stat()
+        if stat_result is not None and not _same_stat(stat_result, current_stat):
+            return None
+        signature = _signature(p, root_file, parser_id, current_stat)
+        cache_file = _cache_file(signature)
+        if not cache_file.is_file():
+            return None
+        data = json.loads(cache_file.read_text(encoding="utf-8"))
+        if data.get("signature") != signature:
+            return None
+        entries = [
+            LogEntry(
+                level=level_from_value(item["level"]),
+                file=item.get("file", ""),
+                line=int(item.get("line", 1) or 1),
+                text=item.get("text", ""),
+                error_pos_text=item.get("error_pos_text", ""),
+            )
+            for item in data.get("entries", [])
+        ]
+        return ParsedLog(
+            entries=entries,
+            raw_text="",
+            source_path=str(p),
+            tool_name=data.get("tool_name", ""),
+            category=data.get("category", ""),
+            importance=data.get("importance", "low"),
+            stats=dict(data.get("stats") or {}),
+        )
+    except Exception:  # noqa: BLE001 - 缓存是纯优化，任何异常都必须降级为未命中
+        return None
+
+
+def store(
+    path: str | Path,
+    *,
+    root_file: str,
+    parser_id: str,
+    result: ParsedLog,
+    stat_result: os.stat_result | None = None,
+) -> None:
+    """把解析结果写入缓存；失败静默忽略。
+
+    ``stat_result`` 应来自解析开始前；若文件在解析完成后已经变化，直接放弃
+    写入，避免把旧解析结果挂到新 mtime/size 的签名下。
+    """
+    if not cache_enabled():
+        return
+    try:
+        p = Path(path)
+        current_stat = p.stat()
+        if stat_result is None:
+            stat_result = current_stat
+        elif not _same_stat(stat_result, current_stat):
+            return
+        if current_stat.st_size < cache_min_bytes():
+            return
+        signature = _signature(p, root_file, parser_id, current_stat)
+        payload = {
+            "signature": signature,
+            "tool_name": result.tool_name,
+            "category": result.category,
+            "importance": result.importance,
+            "stats": result.stats,
+            "entries": [
+                {
+                    "level": entry.level.value,
+                    "file": entry.file,
+                    "line": entry.line,
+                    "text": entry.text,
+                    "error_pos_text": entry.error_pos_text,
+                }
+                for entry in result.entries
+            ],
+        }
+        # payload 序列化可能耗时；写入前再确认文件没有变化。
+        if not _same_stat(stat_result, p.stat()):
+            return
+        target = _cache_file(signature)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # 原子写：先写同目录临时文件再 replace，避免并发进程读到半截 JSON。
+        fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False)
+            os.replace(tmp_name, target)
+        except BaseException:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+        _prune(target.parent)
+    except Exception:  # noqa: BLE001 - 缓存写入失败不应影响解析结果
+        return
+
+
+def _prune(directory: Path) -> None:
+    """缓存文件过多或总体积超限时，按 mtime 从旧到新删除，直到两条上限都满足。"""
+    try:
+        budget = cache_max_bytes()
+        entries: list[tuple[int, int, Path]] = []
+        for entry in directory.glob("*.json"):
+            try:
+                stat_result = entry.stat()
+            except OSError:
+                continue
+            if not S_ISREG(stat_result.st_mode):
+                continue
+            entries.append((stat_result.st_mtime_ns, stat_result.st_size, entry))
+        total = sum(size for _, size, _ in entries)
+        if len(entries) <= _MAX_FILES and (budget <= 0 or total <= budget):
+            return
+        entries.sort(key=lambda item: item[0])
+        index = 0
+        while index < len(entries) and (len(entries) - index > _MAX_FILES or (budget > 0 and total > budget)):
+            _, size, stale = entries[index]
+            stale.unlink(missing_ok=True)
+            total -= size
+            index += 1
+    except OSError:
+        return
+
+
+def clear_cache() -> int:
+    """删除全部缓存文件，返回删除数量（供测试与人工排障使用）。"""
+    removed = 0
+    try:
+        for entry in cache_dir().glob("*.json"):
+            entry.unlink(missing_ok=True)
+            removed += 1
+    except OSError:
+        return removed
+    return removed
