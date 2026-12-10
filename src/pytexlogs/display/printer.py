@@ -1,6 +1,8 @@
 """终端输出逻辑：打印摘要、显示日志条目、编辑器跳转。"""
 
 import logging
+import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Any
@@ -62,14 +64,33 @@ class _FallbackConsole:
         )
 
 
+def _stdout_wants_plain_text() -> bool:
+    """判断当前 stdout 是否需要降级为纯文本输出。
+
+    重定向到文件/管道（CI 日志、``| grep``）时 rich 只会退化成无样式文本，
+    却仍要付 ``rich.console`` 的导入与渲染成本；此时直接用纯文本桩更快，
+    且输出与 rich 去样式后的结果一致。用户显式设置 ``FORCE_COLOR`` 时
+    仍交给 rich，保留强制着色能力。
+    """
+    if os.environ.get("FORCE_COLOR"):
+        return False
+    try:
+        return not sys.stdout.isatty()
+    except AttributeError, ValueError:  # pragma: no cover - 异常流对象
+        return True
+
+
 def _get_console() -> Any:
-    """惰性创建 rich Console；未安装 rich 时回退到纯文本桩。
+    """惰性创建 rich Console；未安装 rich 或非 TTY 时回退到纯文本桩。
 
     不在模块导入时急切 import rich：``run_pipeline`` 会在模块顶层 import 本模块，
     但只跑解析/导出、不打印摘要的调用方不应为可选依赖付出启动开销。
     """
     global _RICH_CONSOLE
     if _RICH_CONSOLE is not None:
+        return _RICH_CONSOLE
+    if _stdout_wants_plain_text():
+        _RICH_CONSOLE = _FallbackConsole()
         return _RICH_CONSOLE
     try:
         from rich.console import Console

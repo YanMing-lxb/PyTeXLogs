@@ -175,7 +175,7 @@ def test_run_pipeline_forwards_summary_width(monkeypatch: pytest.MonkeyPatch, tm
         captured.update(kwargs)
         return ""
 
-    monkeypatch.setattr("pytexlogs.core.engine.print_summary", fake_print_summary)
+    monkeypatch.setattr("pytexlogs.display.printer.print_summary", fake_print_summary)
     log = tmp_path / "main.log"
     log.write_text(
         "This is pdfTeX\n! Undefined control sequence.\nl.7 \\badcommand\n",

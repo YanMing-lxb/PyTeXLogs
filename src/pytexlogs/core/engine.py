@@ -2,7 +2,6 @@
 
 import logging
 import re
-import tempfile
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -11,7 +10,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ..display.printer import print_summary
 from .logkind import _append_captured_steps, plan_default_steps
 from .manager import LogParserManager
 from .models import (
@@ -125,6 +123,8 @@ def run_pipeline(
         jobname = _infer_jobname(auxdir, root_file)
 
     if jobname is None or auxdir is None:
+        import tempfile
+
         _td: Path | None = Path(tempfile.mkdtemp(prefix="pytexlogs_aux_"))
         jobname = jobname or "pytexlogs_default_job"
         auxdir = auxdir or str(_td)
@@ -395,6 +395,8 @@ def _run_pipeline_impl(
     )
 
     if print_terminal:
+        from ..display.printer import print_summary
+
         parsed_logs_for_summary: list[ParsedLog] = []
         for tool in tool_reports:
             plog_entries = [

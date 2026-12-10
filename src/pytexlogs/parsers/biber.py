@@ -1,7 +1,6 @@
 """Biber 参考文献 .bcf 日志解析器实现。"""
 
 import re
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -195,6 +194,10 @@ class BiberParser(BaseLogParser):
     @staticmethod
     def parse_bcf(bcf_path: str | Path) -> list[str]:
         """解析 Biber .bcf XML 提取参考文献处理信息。"""
+        # ``xml.etree.ElementTree`` 首导约 7 ms；只有真正要读 .bcf 时才需要，
+        # 放到函数内避免每次启动都为一个可选路径付导入成本。
+        import xml.etree.ElementTree as ET
+
         path = Path(bcf_path)
         result: list[str] = []
         try:

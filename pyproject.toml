@@ -43,7 +43,7 @@ Changelog = "https://github.com/YanMing-lxb/PyTeXLogs/blob/main/CHANGELOG.md"
 rich = ["rich>=15.0.0"]
 
 [project.scripts]
-pytexlogs = "pytexlogs.cli.main:main"
+pytexlogs = "pytexlogs._entry:main"
 
 # 说明：第三方 parser 通过 `[project.entry-points."pytexlogs.parsers"]` 组注册，
 # 由 LogParserRegistry.load_entry_points() 在运行时经 importlib.metadata 发现。

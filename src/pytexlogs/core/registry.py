@@ -3,7 +3,7 @@
 用于按 step 名称或日志文件后缀匹配对应的 BaseLogParser 实现。
 """
 
-import importlib.metadata
+import importlib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -107,6 +107,13 @@ class LogParserRegistry:
 
     @classmethod
     def load_entry_points(cls, registry: LogParserRegistry | None = None) -> LogParserRegistry:
+        # ``importlib.metadata`` 单次导入约 20 ms（还要拉 email/zipfile 等）。
+        # 入口点发现只在真正建注册表时发生，放到函数内可让只做单文件解析的
+        # 调用方（以及 CLI 的帮助/版本路径）不必为它付启动成本。
+        # 注意：``importlib`` 本身仍留在模块顶层（它早已被解释器加载，成本为 0），
+        # 这样测试里 patch ``registry.importlib.metadata`` 的写法保持可用。
+        import importlib.metadata
+
         if registry is None:
             registry = cls()
         eps: list[importlib.metadata.EntryPoint] = []

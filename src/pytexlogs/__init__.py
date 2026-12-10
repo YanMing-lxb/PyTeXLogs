@@ -6,67 +6,19 @@ Architecture rule (DO NOT BREAK):
   - 禁止直接 `import pytexmk.language / pytexmk.version / pytexmk.config ...`
     的任何主包非子包模块；外部依赖必须通过 run_pipeline 的可空参数注入（默认纯英文/unknown）。
   - 禁止在本包外新建 `log_parser.py` 薄转发文件；所有外部使用必须走本 __all__ 列表中的公共 API。
+
+惰性导出（0.6.5 起）：
+  本模块只急切导入 ``version``，其余名字通过 PEP 562 ``__getattr__`` 按需加载。
+  这样 ``import pytexlogs`` 不再为 ``--version`` / 帮助页付出全部 43 个模块的导入成本，
+  而 ``from pytexlogs import X`` 与属性访问的语义保持不变（首次访问时导入并缓存）。
+  新增公共名字时，必须同时补进 ``__all__`` 与 ``_LAZY``，否则访问会抛 AttributeError。
 """
 
-from .core.engine import run_pipeline
-from .core.logkind import (
-    plan_default_steps,
-    sniff_bib_tool,
-    sniff_index_tool,
-    sniff_tex_engine,
-)
-from .core.manager import LogParserManager
-from .core.models import (
-    BaseLogParser,
-    LogEntry,
-    LogLevel,
-    ParsedLog,
-    ParsedPipelineReport,
-    ToolResult,
-    ToolResultReport,
-    ToolResultStats,
-    level_from_value,
-)
-from .core.reftracker import RefChangeTracker
-from .core.registry import LogParserRegistry, LogParserSpec, load_entry_points
-from .core.report import load_report, write_report
-from .core.state import (
-    PROJECT_STATE_FILENAME,
-    SCHEMA_VERSION,
-    ProjectStateStore,
-)
-from .display import (
-    CATEGORY_LABEL,
-    CATEGORY_ORDER,
-    IMPORTANCE_LABEL,
-    format_editor_jumps,
-    format_footer,
-    log_editor_jumps,
-    print_summary,
-    set_summary_language,
-    show_log_entries,
-)
-from .easy import (
-    aggregate_stats,
-    filter_severity,
-    parse_auxdir,
-    parse_log_file,
-    parse_log_text,
-)
-from .exporters import to_csv, to_json, to_sarif
-from .exporters.json_exporter import filter_by_level
-from .hints import Hint, detect_missing_package, hint_for_entry, hint_for_text
-from .integration_demo import run_demo
-from .parsers.asymptote import AsymptoteParser
-from .parsers.biber import BIBER_WARNING_HINTS, BiberParser
-from .parsers.bibtex import BIBTEX_ERROR_HINTS, BibtexParser
-from .parsers.glossaries import GlossariesParser
-from .parsers.latex import LATEX_LOG_HINTS, LatexLogParser
-from .parsers.makeindex import MakeindexParser
-from .parsers.minted import MintedParser
-from .parsers.nomencl import NomenclParser
-from .parsers.pythontex import PythontexParser
-from .parsers.xindy import XindyParser
+from __future__ import annotations
+
+import importlib
+from typing import TYPE_CHECKING, Any
+
 from .version import __version__
 
 __all__ = [
@@ -132,3 +84,144 @@ __all__ = [
     "to_sarif",
     "write_report",
 ]
+
+#: 公共名字 → 所在子模块（相对本包）。按模块分组排列，便于审阅与新增。
+_LAZY: dict[str, str] = {
+    "run_pipeline": "core.engine",
+    "plan_default_steps": "core.logkind",
+    "sniff_bib_tool": "core.logkind",
+    "sniff_index_tool": "core.logkind",
+    "sniff_tex_engine": "core.logkind",
+    "LogParserManager": "core.manager",
+    "BaseLogParser": "core.models",
+    "LogEntry": "core.models",
+    "LogLevel": "core.models",
+    "ParsedLog": "core.models",
+    "ParsedPipelineReport": "core.models",
+    "ToolResult": "core.models",
+    "ToolResultReport": "core.models",
+    "ToolResultStats": "core.models",
+    "level_from_value": "core.models",
+    "RefChangeTracker": "core.reftracker",
+    "LogParserRegistry": "core.registry",
+    "LogParserSpec": "core.registry",
+    "load_entry_points": "core.registry",
+    "load_report": "core.report",
+    "write_report": "core.report",
+    "PROJECT_STATE_FILENAME": "core.state",
+    "SCHEMA_VERSION": "core.state",
+    "ProjectStateStore": "core.state",
+    "CATEGORY_LABEL": "display",
+    "CATEGORY_ORDER": "display",
+    "IMPORTANCE_LABEL": "display",
+    "format_editor_jumps": "display",
+    "format_footer": "display",
+    "log_editor_jumps": "display",
+    "print_summary": "display",
+    "set_summary_language": "display",
+    "show_log_entries": "display",
+    "aggregate_stats": "easy",
+    "filter_severity": "easy",
+    "parse_auxdir": "easy",
+    "parse_log_file": "easy",
+    "parse_log_text": "easy",
+    "to_csv": "exporters",
+    "to_json": "exporters",
+    "to_sarif": "exporters",
+    "filter_by_level": "exporters.json_exporter",
+    "Hint": "hints",
+    "detect_missing_package": "hints",
+    "hint_for_entry": "hints",
+    "hint_for_text": "hints",
+    "run_demo": "integration_demo",
+    "AsymptoteParser": "parsers.asymptote",
+    "BIBER_WARNING_HINTS": "parsers.biber",
+    "BiberParser": "parsers.biber",
+    "BIBTEX_ERROR_HINTS": "parsers.bibtex",
+    "BibtexParser": "parsers.bibtex",
+    "GlossariesParser": "parsers.glossaries",
+    "LATEX_LOG_HINTS": "parsers.latex",
+    "LatexLogParser": "parsers.latex",
+    "MakeindexParser": "parsers.makeindex",
+    "MintedParser": "parsers.minted",
+    "NomenclParser": "parsers.nomencl",
+    "PythontexParser": "parsers.pythontex",
+    "XindyParser": "parsers.xindy",
+}
+
+
+def __getattr__(name: str) -> Any:
+    """按需导入并缓存公共名字（PEP 562）。
+
+    未在 ``_LAZY`` 中登记的名字一律抛 ``AttributeError``，保持「拼错名字立刻报错」
+    的直觉；解析成功后写回模块 ``globals()``，后续访问走普通属性查找。
+    """
+    module_name = _LAZY.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(f".{module_name}", __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    """让 ``dir()``/IDE 补全看到完整公共 API，而不是只有已加载的名字。"""
+    return sorted(__all__)
+
+
+if TYPE_CHECKING:  # pragma: no cover - 仅供类型检查器与 IDE 使用
+    from .core.engine import run_pipeline
+    from .core.logkind import (
+        plan_default_steps,
+        sniff_bib_tool,
+        sniff_index_tool,
+        sniff_tex_engine,
+    )
+    from .core.manager import LogParserManager
+    from .core.models import (
+        BaseLogParser,
+        LogEntry,
+        LogLevel,
+        ParsedLog,
+        ParsedPipelineReport,
+        ToolResult,
+        ToolResultReport,
+        ToolResultStats,
+        level_from_value,
+    )
+    from .core.reftracker import RefChangeTracker
+    from .core.registry import LogParserRegistry, LogParserSpec, load_entry_points
+    from .core.report import load_report, write_report
+    from .core.state import PROJECT_STATE_FILENAME, SCHEMA_VERSION, ProjectStateStore
+    from .display import (
+        CATEGORY_LABEL,
+        CATEGORY_ORDER,
+        IMPORTANCE_LABEL,
+        format_editor_jumps,
+        format_footer,
+        log_editor_jumps,
+        print_summary,
+        set_summary_language,
+        show_log_entries,
+    )
+    from .easy import (
+        aggregate_stats,
+        filter_severity,
+        parse_auxdir,
+        parse_log_file,
+        parse_log_text,
+    )
+    from .exporters import to_csv, to_json, to_sarif
+    from .exporters.json_exporter import filter_by_level
+    from .hints import Hint, detect_missing_package, hint_for_entry, hint_for_text
+    from .integration_demo import run_demo
+    from .parsers.asymptote import AsymptoteParser
+    from .parsers.biber import BIBER_WARNING_HINTS, BiberParser
+    from .parsers.bibtex import BIBTEX_ERROR_HINTS, BibtexParser
+    from .parsers.glossaries import GlossariesParser
+    from .parsers.latex import LATEX_LOG_HINTS, LatexLogParser
+    from .parsers.makeindex import MakeindexParser
+    from .parsers.minted import MintedParser
+    from .parsers.nomencl import NomenclParser
+    from .parsers.pythontex import PythontexParser
+    from .parsers.xindy import XindyParser

@@ -1,5 +1,5 @@
-"""Allow `python -m pytexlogs.cli` invocation."""
+"""Allow ``python -m pytexlogs.cli`` invocation（走轻量启动器）。"""
 
-from .main import main
+from .._entry import main
 
 raise SystemExit(main())
