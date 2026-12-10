@@ -29,12 +29,16 @@
 5. 最小改动，优先保留旧字段、旧别名与旧导出格式。
 6. 定向测试通过后再跑全量；涉及打包时再装 wheel 做独立导入验证。
 
-本对话基线（2026-11，Round 9 后）：
+最近一次本地全量基线（2026-12-10，0.6.5 收尾；以实际输出为准）：
 
 ```text
-pytest: 706 passed, 6 skipped
-ruff: All checks passed
+pytest: 891 passed, 6 skipped
+ruff check: All checks passed
+ruff format --check: 全部已格式化
 ```
+
+> 测试数量会随回归用例增长，不要把这里的数字当成永久契约；以最近一次 CI 或
+> 本地 `uv run pytest tests -q` 的输出为准，并在 `CHANGELOG.md` 标注采集日期。
 
 ## 3. 公共 API 稳定性
 

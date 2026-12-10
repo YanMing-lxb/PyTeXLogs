@@ -1,6 +1,6 @@
 # PyTeXLogs
 
-PyTeXLogs v0.6.4 是 LaTeX/BibTeX/Biber/Minted/Asymptote/Makeindex 日志解析库。可嵌入任意 Python 工具链。
+PyTeXLogs v0.6.5 是 LaTeX/BibTeX/Biber/Minted/Asymptote/Makeindex 日志解析库。可嵌入任意 Python 工具链。
 
 > v0.5.0 起新增：可执行建议（`hint_for_text` / `hint_for_entry`，缺宏包直接给
 > `tlmgr install` / `miktex packages install` 命令）、日志类型嗅探
@@ -98,6 +98,12 @@ pytexlogs cache clear --yes
 pytexlogs doctor --json
 ```
 
+命令职责已收窄：`check` / `summary` 负责诊断与展示，支持 `--open`、`--width`、
+`--max-entries` 等终端选项；`export` 只保留导出相关的输入、格式、过滤与报告选项；
+`explain` 只接受 `--lang`、`--root-file`、`--jobname`、`--tool` 和项目配置；
+`cache` 只保留 `info` / `clear`，缓存超限由内部自动淘汰。`demo` 已从用户 CLI 移除，
+库内 `run_demo()` 仍保留。
+
 **项目配置（可选）**：在项目根目录放 `pytexlogs.toml`（或写入 `pyproject.toml` 的
 `[tool.pytexlogs]`），CLI 会从当前目录向上查找；`--config PATH` 指定文件，
 `--no-config` 关闭发现。优先级为「命令行显式 > 配置 > 默认值」。
@@ -123,7 +129,51 @@ rule = "undefined_control"       # 与 hints.py 的 rule_id 对应
 保持纯净，可直接管道给下游。开发侧可用 `make bench-ignore`（或
 `uv run python tools/bench_ignore.py`）复现 file/text 预筛、rule 匹配与重复文本缓存的基准。
 
-### 3.3 Entry Point 自定义 ChkTeX parser
+### 3.3 退出码、baseline 与参数错误
+
+`check` 默认只在**有 ERROR 条目**时返回 1；`--severity` 只控制展示/导出范围，不改变退出码。
+需要把解析器异常也当失败时加 `--fail-on-parse-error`。
+
+```bash
+# 生成可复用 baseline（完整 ParsedPipelineReport，而不是 --output 的当前格式）
+pytexlogs check build/main.log --write-report build/last-report.json
+
+# 下一次只输出相对 baseline 新增/变化的条目
+pytexlogs check build/main.log --baseline build/last-report.json
+
+# 解析器抛异常也返回 1（默认仍返回 0）
+pytexlogs check build/main.log --fail-on-parse-error
+
+# 警告也算失败
+pytexlogs check build/main.log --fail-on warning
+```
+
+库级等价写法：
+
+```python
+from pytexlogs import run_pipeline
+
+report = run_pipeline(
+    jobname="main",
+    auxdir="build",
+    write_report_file=True,
+    report_path="build/last-report.json",
+)
+```
+
+退出码约定：
+
+| 场景 | 退出码 |
+|---|---|
+| 无错误，或 `summary` 命令 | 0 |
+| `check` 命中 `--fail-on` 指定的等级 | 1 |
+| `check --fail-on-parse-error` 且存在 `parse_exception` | 1 |
+| 参数错误、未知子命令、配置错误、baseline 文件损坏 | 2 |
+
+参数错误（包括 `check --bad-flag`、`cache bad`、未知子命令）会向 **stderr** 打印错误
+和**出错层级的完整 help**，stdout 保持为空；`--help` 仍是 stdout + 退出码 0。
+
+### 3.4 Entry Point 自定义 ChkTeX parser
 
 ```python
 from pytexlogs import (
@@ -152,6 +202,34 @@ results = mgr.run("demo", ".", steps=["mychktex"],
 print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 ```
 
+## 库级入口对照：`run_pipeline` vs `LogParserManager.run`
+
+| 能力 | `run_pipeline(...)` | `manager.run(...)` / `run_reports(...)` |
+|---|---|---|
+| 适用场景 | 应用/CLI 的完整诊断流程 | 自定义调度、只想要解析结果 |
+| 自动规划 steps | ✅（`steps=None` 时按产物 + `captured_outputs`） | ❌ 需显式传 `steps` |
+| 引用变更跟踪 | ✅（读写 `.aux`/`.bcf`） | ❌ |
+| ignore 规则 | ✅（`ignore_specs` / `ignore_patterns`） | ❌ 调用方自行过滤 |
+| 终端摘要 | ✅（`print_terminal=False` 可关） | ❌ |
+| 报告文件 | ✅（`write_report_file=True`） | ❌ |
+| 返回值 | `ParsedPipelineReport` | `list[ToolResult]` / `list[ToolResultReport]` |
+
+需要“一条命令从目录到摘要/报告”时用 `run_pipeline`；已经自己管理步骤、只想要
+单步解析结果时用 `LogParserManager`，再用 `run_reports()` 转成报告模型。
+
+## 库级 vs CLI 摘要默认值
+
+| 选项 | `run_pipeline` 默认 | CLI `check`/`summary` 默认 |
+|---|---|---|
+| `show_hints` | `False` | `True`（`--no-hints` 关闭） |
+| `show_info` | `False` | `--severity info` 及以上时 `True` |
+| `summary_max_entries` | `20` | `10`（`--max-entries` 覆盖） |
+| 输出流 | `print_terminal=True` 时 stdout | stdout（`--output` 可落盘） |
+| `width` | `None`（74 列） | `None`（74 列，`--width` 覆盖） |
+
+库调用若希望和 CLI 一样看到 hints，显式传 `show_hints=True`；不想打印摘要时传
+`print_terminal=False`。
+
 ## 公共 API 索引
 
 按 `__all__` 六分组：
@@ -167,13 +245,13 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `sniff_tex_engine(log_path)` | 单独判断引擎类型，认不出返回 `None` |
 | `filter_severity(entries, min_level=WARNING)` | 按严重度裁剪日志条目 |
 | `aggregate_stats(obj, group_by="category\|level\|parser")` | 聚合统计 → 直方图/报表数据源；未知 `group_by` 抛 `ValueError` |
-| `run_pipeline(...)` | 完整 pipeline：发现→解析→汇总→摘要→报告一体化（推荐）；未给 `jobname` 时从 `auxdir` 推断；`summary_width=` 控制摘要宽度 |
+| `run_pipeline(...)` | 完整 pipeline：发现→解析→引用→ignore→汇总→摘要→报告一体化（推荐）；`options=PipelineOptions(...)` 或显式参数覆盖配置；`ignore_specs` 与 CLI `[[ignore]]` 同语义；`show_hints`/`show_info` 控制摘要；`write_report_file=True` 写报告 |
 | `print_summary(results, ..., width=74)` | 终端友好的摘要打印；`show_info=True` 时含信息/排版/字体/图形/页面提示，`show_hints=True` 时含错误/警告汇总与可执行建议；`hint_style="brief"/"full"` 控制一行版或完整版；`show_footer=False` 可关闭统一页脚；`width` 可覆盖默认 74 列 |
 | `format_footer(has_errors=False)` | 返回统一「下一步」页脚文案；`has_errors=True` 时提示先修 ERROR |
 | `show_log_entries(entries, ..., width=74)` | 逐条日志条目可视化展示，支持 `ParsedLog` / `ToolResultReport` / `ReportEntry`；`width` 与 `print_summary` 一致 |
 | `format_editor_jumps(entries)` | 生成 `file:line: message` 的编辑器跳转列表 |
 | `log_editor_jumps(entries)` | 通过 logging 输出编辑器跳转列表 |
-| `set_summary_language(lang, translate_fn=None)` | 全局设置摘要语言（zh/en）或自定义翻译函数 |
+| `set_summary_language(lang, translate_fn=None)` | 设置**当前上下文**的摘要语言（zh/en）或自定义翻译函数；线程/协程之间互不影响 |
 
 ### 2. 解析器管理器 / 自定义注册（Extension API）
 
@@ -191,7 +269,7 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `ParsedPipelineReport` | `run_pipeline` 返回值：汇总报告 + 元数据 |
 | `ParsedLog` | 单个 parser 的单次解析结果 |
 | `ToolResult` | 单个工具解析结果（Manager.run / parse_auxdir 返回） |
-| `ToolResultReport` | 报告层单工具结果（JSON 兼容等级）；`ToolResultReport.from_parsed_log(parsed)` 是把单个 `ParsedLog` 并入报告列表的唯一转换点 |
+| `ToolResultReport` | 报告层单工具结果（JSON 兼容等级）；`ToolResultReport.from_parsed_log(parsed)` / `from_tool_result(result)` 是转换入口，`ToolResult.to_report()` 等价 |
 | `ToolResultStats` | 单个 ToolResult 的统计计数器结构 |
 | `LogEntry` | 单条日志条目：level / file / line / text / error_pos_text |
 | `LogLevel` | 枚举：ERROR / WARNING / INFO / TYPESET / FONT / GRAPHIC / PAGE |

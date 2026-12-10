@@ -1,6 +1,6 @@
 # PyTeXLogs
 
-PyTeXLogs is LaTeX/BibTeX/Biber/Minted/Asymptote/Makeindex log parser library. embeddable in any Python toolchain.
+PyTeXLogs 0.6.5 is a LaTeX/BibTeX/Biber/Minted/Asymptote/Makeindex log parser library, embeddable in any Python toolchain.
 
 ## Installation
 
@@ -75,7 +75,40 @@ pytexlogs summary ./main.log --lang en
 pytexlogs export --format sarif ./build -o out.sarif
 ```
 
-### 3.3 Entry Point Custom ChkTeX Parser
+Command scopes are now explicit: `check` / `summary` own diagnosis and terminal
+presentation (`--open`, `--width`, `--max-entries`, ...); `export` keeps only
+input, format, filtering, and report options; `explain` only accepts `--lang`,
+`--root-file`, `--jobname`, `--tool`, and project config; `cache` exposes only
+`info` / `clear`, while automatic pruning stays internal. `demo` is no longer a
+user-facing CLI command; `run_demo()` remains available in the library.
+
+### 3.3 Exit Codes, Baseline, and Argument Errors
+
+`check` returns 1 only when ERROR entries exist; `--severity` changes display/export
+filtering but not the exit code. Add `--fail-on-parse-error` to also fail on parser
+exceptions.
+
+```bash
+# Write a reusable baseline (full ParsedPipelineReport, not --output's current format)
+pytexlogs check build/main.log --write-report build/last-report.json
+
+# Show only entries new/changed relative to the baseline
+pytexlogs check build/main.log --baseline build/last-report.json
+
+# Parser exception also returns 1
+pytexlogs check build/main.log --fail-on-parse-error
+
+# Warnings also fail
+pytexlogs check build/main.log --fail-on warning
+```
+
+Exit codes: 0 = no failure / `summary`; 1 = `check` hits `--fail-on` or
+`--fail-on-parse-error`; 2 = argument, config, or baseline error. Argument errors
+(including unknown subcommands) print the error and the full help for that level to
+**stderr**, leave stdout empty, and return 2; `--help` still prints to stdout and
+returns 0.
+
+### 3.4 Entry Point Custom ChkTeX Parser
 
 ```python
 from pytexlogs import (
@@ -104,6 +137,35 @@ results = mgr.run("demo", ".", steps=["mychktex"],
 print(f"Custom parser produced {len(results[0].warnings)} lint warnings")
 ```
 
+## Library Entrypoints: `run_pipeline` vs `LogParserManager.run`
+
+| Capability | `run_pipeline(...)` | `manager.run(...)` / `run_reports(...)` |
+|---|---|---|
+| Use case | Full application/CLI diagnostic flow | Custom orchestration, parse results only |
+| Auto step planning | ✅ (`steps=None` uses artifacts + `captured_outputs`) | ❌ pass `steps` explicitly |
+| Reference tracking | ✅ (`.aux`/`.bcf`) | ❌ |
+| Ignore rules | ✅ (`ignore_specs` / `ignore_patterns`) | ❌ filter yourself |
+| Terminal summary | ✅ (`print_terminal=False` to disable) | ❌ |
+| Report file | ✅ (`write_report_file=True`) | ❌ |
+| Return value | `ParsedPipelineReport` | `list[ToolResult]` / `list[ToolResultReport]` |
+
+Use `run_pipeline` for "directory to summary/report in one call"; use
+`LogParserManager` when you already manage steps and only need parse results, then
+`run_reports()` to convert them into report models.
+
+## Library vs CLI Summary Defaults
+
+| Option | `run_pipeline` default | CLI `check`/`summary` default |
+|---|---|---|
+| `show_hints` | `False` | `True` (`--no-hints` disables) |
+| `show_info` | `False` | `True` at `--severity info` and above |
+| `summary_max_entries` | `20` | `10` (`--max-entries` overrides) |
+| Stream | stdout when `print_terminal=True` | stdout (`--output` writes to file) |
+| `width` | `None` (74 columns) | `None` (74 columns, `--width` overrides) |
+
+Pass `show_hints=True` for CLI-like hints in library calls; pass
+`print_terminal=False` to suppress the summary.
+
 ## Public API Index
 
 Grouped by `__all__` six sections:
@@ -117,12 +179,12 @@ Grouped by `__all__` six sections:
 | `parse_auxdir(jobname, auxdir, steps, captured_outputs)` | One-liner to scan entire LaTeX auxiliary directory; `steps=None` appends missing `captured_outputs` keys |
 | `filter_severity(entries, min_level=WARNING)` | Filter log entries by severity |
 | `aggregate_stats(obj, group_by="category\|level\|parser")` | Aggregated statistics → histogram / report data source; unknown `group_by` raises `ValueError` |
-| `run_pipeline(...)` | Full pipeline: discover → parse → aggregate → summarize → report (recommended); infers `jobname` from `auxdir` when omitted; `summary_width=` controls summary width |
+| `run_pipeline(...)` | Full pipeline: discover → parse → references → ignore → aggregate → summarize → report (recommended); `options=PipelineOptions(...)` or explicit args override config; `ignore_specs` matches CLI `[[ignore]]`; `show_hints`/`show_info` control the summary; `write_report_file=True` writes a report |
 | `print_summary(results, ..., width=74)` | Terminal-friendly summary; `show_info=True` includes info/typesetting/font/graphics/page groups, and `show_hints=True` adds error/warning hints; `width` overrides the 74-column default |
 | `show_log_entries(entries, ..., width=74)` | Visualize log entries one by one; accepts `ParsedLog` / `ToolResultReport` / `ReportEntry`; `width` matches `print_summary` |
 | `format_editor_jumps(entries)` | Generate editor jump list as `file:line: message` |
 | `log_editor_jumps(entries)` | Output editor jump list via logging |
-| `set_summary_language(lang, translate_fn=None)` | Set summary language globally (zh/en) or custom translation function |
+| `set_summary_language(lang, translate_fn=None)` | Set summary language for the current context (zh/en) or a custom translation function; isolated across threads/tasks |
 
 ### 2. Parser Manager / Custom Registration (Extension API)
 

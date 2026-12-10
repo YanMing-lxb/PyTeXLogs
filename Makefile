@@ -24,7 +24,7 @@ help:
 	@echo PyTeXLogs - Available targets:
 	@echo   help     Show this help message
 	@echo   test     Run pytest test suite (uv run pytest tests -v)
-	@echo   lint     Run ruff code style check (uv run ruff check src)
+	@echo   lint     Run ruff check + format check (src tests)
 	@echo   bench    Run startup benchmark (uv run python ./tools/bench_startup.py)
 	@echo   bench-cache  Run parse-cache benchmark (uv run python ./tools/bench_parse_cache.py)
 	@echo   bench-ignore Run ignore filter benchmark (uv run python ./tools/bench_ignore.py)
@@ -41,7 +41,8 @@ test:
 	uv run pytest tests -v
 
 lint:
-	uv run ruff check src
+	uv run ruff check src tests
+	uv run ruff format --check src tests
 
 # 启动性能基准：10 次中位数 + 峰值内存，改导入图/CLI 入口后先跑这个
 bench:
