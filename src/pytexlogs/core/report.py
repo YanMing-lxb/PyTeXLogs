@@ -124,8 +124,8 @@ def write_report(report: ParsedPipelineReport, path: str | Path) -> Path | None:
     return _write_report_impl(report, path)[0]
 
 
-def load_report(path: str | Path) -> ParsedPipelineReport:
-    """从 JSON 文件加载 ParsedPipelineReport，高 schema_version 警告。"""
+def _load_report_dict(path: str | Path) -> dict[str, Any]:
+    """读取并校验报告顶层结构；``load_report`` 与 baseline 共用同一份解析。"""
     try:
         with Path(path).open(encoding="utf-8") as f:
             d: dict[str, Any] = json.load(f)
@@ -148,4 +148,45 @@ def load_report(path: str | Path) -> ParsedPipelineReport:
             sv,
             REPORT_SCHEMA_VERSION,
         )
-    return dict_to_report(d)
+    return d
+
+
+def load_report(path: str | Path) -> ParsedPipelineReport:
+    """从 JSON 文件加载 ParsedPipelineReport，高 schema_version 警告。"""
+    return dict_to_report(_load_report_dict(path))
+
+
+def load_baseline_report(path: str | Path) -> ParsedPipelineReport:
+    """加载 baseline 报告，兼容完整报告与 ``export --format json`` 的列表形状。
+
+    - 完整报告：直接使用 ``tool_results``；该字段存在但为空数组也是合法基线。
+    - CLI 列表形状：顶层只有 ``results``，把每项还原为 ``ToolResultReport``。
+    - 两者都没有：抛 ``ValueError``，由 CLI 转为可读错误（避免静默空基线）。
+    """
+    raw = _load_report_dict(path)
+    report = dict_to_report(raw)
+    if report.tool_results:
+        return report
+
+    # ``{}`` 与 ``{"tool_results": []}`` 在反序列化后都得到空列表，必须回到
+    # 原始 JSON 区分“字段缺失”和“合法的空完整报告”。
+    if "tool_results" in raw and isinstance(raw["tool_results"], list) and not raw["tool_results"]:
+        return report
+
+    raw_results = report.custom_fields.get("results")
+    if raw_results is None:
+        raise ValueError("baseline 报告既不含 tool_results 也不含 results")
+    if not isinstance(raw_results, list):
+        raise ValueError("baseline 报告的 results 必须是数组")
+    parsed_results: list[ToolResultReport] = []
+    for item in raw_results:
+        if not isinstance(item, dict):
+            _raise_baseline_item()
+        parsed_results.append(_from_dict_simple(ToolResultReport, item))
+    report.tool_results = parsed_results
+    return report
+
+
+def _raise_baseline_item() -> Any:
+    """``results`` 数组里的非对象项直接拒绝，避免把脏数据当空条目。"""
+    raise ValueError("baseline 报告的 results 每项必须是 JSON object")

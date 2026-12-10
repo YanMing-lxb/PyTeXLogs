@@ -47,6 +47,10 @@ class GlossariesParser(BaseLogParser):
             return "symbol_entries"
         return "main_entries"
 
+    def _normalize_raw_text(self, text: str) -> str:
+        """与 LaTeX parser 对齐：去掉 BOM、CRLF 与单独 CR 后再解析。"""
+        return text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "")
+
     def parse(self, log_text: str, root_file: str | None = None) -> ParsedLog:
         """解析 Glossaries 输出文本并返回 ParsedLog。"""
         if root_file:
@@ -54,6 +58,7 @@ class GlossariesParser(BaseLogParser):
         elif not self.root_file:
             self.root_file = "main.tex"
 
+        log_text = self._normalize_raw_text(log_text)
         self.build_log.clear()
         self._main_entries = 0
         self._acronym_entries = 0
@@ -95,7 +100,7 @@ class GlossariesParser(BaseLogParser):
     def parse_file(self, log_path: str | Path, root_file: str | None = None) -> ParsedLog:
         """读取 glossaries 日志文件并委托 parse 方法解析。"""
         path = Path(log_path)
-        if not path.exists():
+        if not path.is_file():
             return ParsedLog(
                 source_path=str(path),
                 tool_name="glossaries",
@@ -108,7 +113,7 @@ class GlossariesParser(BaseLogParser):
                     "warnings_count": 0,
                 },
             )
-        text = self._read_log_text(path)
+        text = self._normalize_raw_text(self._read_log_text(path))
         self._source_path_hint = str(path)
         try:
             result = self.parse(text, root_file or self.root_file)

@@ -9,6 +9,7 @@ from .models import (
     BaseLogParser,
     ParsedLog,
     ToolResult,
+    ToolResultReport,
     ToolResultStats,
 )
 from .registry import LogParserRegistry, LogParserSpec
@@ -126,7 +127,12 @@ class LogParserManager:
         for step_name in steps:
             spec = self.registry.lookup(step_name)
             if spec is None:
-                logger.warning("未找到 step=%s 对应的日志 parser，跳过", step_name)
+                available = ", ".join(sorted(self.registry.all_step_names()))
+                logger.warning(
+                    "未找到 step=%s 对应的日志 parser，跳过；可用 step: %s",
+                    step_name,
+                    available,
+                )
                 yield StepOutcome(step=step_name, spec=None, skipped_reason="unregistered")
                 continue
 
@@ -181,7 +187,6 @@ class LogParserManager:
                 )
                 yield StepOutcome(step=step_name, spec=spec, skipped_reason="consumed")
                 continue
-            consumed_paths[resolved] = step_name
 
             key = str(log_path)
             if dedupe_by_parser and (parser_cls_name, key) in seen:
@@ -202,6 +207,9 @@ class LogParserManager:
             if parsed is None:
                 yield StepOutcome(step=step_name, spec=spec, skipped_reason="no_result")
                 continue
+            # 只有成功产出 ParsedLog 才占用路径：前一个 parser 读失败/解析失败时，
+            # 同路径的后续 step 仍应有机会尝试。
+            consumed_paths[resolved] = step_name
             if dedupe_by_parser:
                 seen.add((parser_cls_name, key))
             yield StepOutcome(
@@ -211,6 +219,20 @@ class LogParserManager:
                 log_path=log_path,
                 source_path=parsed.source_path or str(log_path),
             )
+
+    def run_reports(
+        self,
+        jobname: str,
+        auxdir: str | Path,
+        steps: list[str] | None = None,
+        captured_outputs: dict[str, str] | None = None,
+        *,
+        root_file: str | None = None,
+    ) -> list[ToolResultReport]:
+        """与 :meth:`run` 同参数，但直接返回报告模型（CLI/写盘消费方用）。"""
+        return [
+            result.to_report() for result in self.run(jobname, auxdir, steps, captured_outputs, root_file=root_file)
+        ]
 
     def run(
         self,

@@ -51,7 +51,15 @@ entries_processed_re = re.compile(r"(?<!\d)(\d+)\s+entries?\b")
 
 
 class BibtexParser(BaseLogParser):
-    """BibTeX 解析器：解析 .blg 日志并聚合参考文献问题。"""
+    """BibTeX 解析器：解析 .blg 日志并聚合参考文献问题。
+
+    缓存评估（0.6.5）：``_resolve_bib_file`` / ``_resolve_aux_file`` 会调用
+    :func:`resolve_relative_path_from` 探测同目录候选文件是否存在，输出因此
+    依赖日志之外的兄弟文件；缓存签名只覆盖日志本身，不能安全缓存，保持
+    ``cacheable = False``。
+    """
+
+    cacheable = False
 
     def __init__(self, root_file: str | None = None) -> None:
         """初始化 BibtexParser：调用父类并设置 bibtex 默认工具元数据。"""

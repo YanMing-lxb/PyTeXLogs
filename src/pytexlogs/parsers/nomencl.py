@@ -17,6 +17,9 @@ from .index_patterns import (
 class NomenclParser(BaseLogParser):
     """Nomencl 符号表解析器：解析 .nlg 日志。"""
 
+    #: .nlg 解析只依赖日志文本与 root_file，不读 .nlo/.nls 等兄弟文件。
+    cacheable = True
+
     def __init__(self, root_file: str | None = None) -> None:
         """初始化 NomenclParser：调用父类并设置 nomencl 默认工具元数据。"""
         super().__init__(root_file)

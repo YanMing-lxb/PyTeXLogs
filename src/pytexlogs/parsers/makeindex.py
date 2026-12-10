@@ -34,6 +34,9 @@ def _style_error_level(text: str) -> LogLevel:
 class MakeindexParser(BaseLogParser):
     """Makeindex 索引解析器：解析 .ilg 与 makeindex 输出。"""
 
+    #: .ilg 解析只依赖日志文本与 root_file；.ist 路径只做字符串保留，不读文件。
+    cacheable = True
+
     def __init__(self, root_file: str | None = None) -> None:
         """初始化 MakeindexParser：调用父类并设置 makeindex 默认工具元数据。"""
         super().__init__(root_file)

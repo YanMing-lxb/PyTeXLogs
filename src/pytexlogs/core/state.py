@@ -237,6 +237,7 @@ class ProjectStateStore:
                 if not acquired:
                     # 拿不到锁就放弃本次写入：宁可丢一次更新，也不能无锁覆盖
                     # 别人刚写好的键（0.4.x 里是“未获锁仍照常写”，锁形同虚设）。
+                    logger.warning("状态文件锁超时或被占用，跳过本次写入: %s", self.path)
                     return False
                 state = self.load()
                 if self._version_incompatible:
@@ -262,7 +263,7 @@ class ProjectStateStore:
                 self._atomic_write(state)
             return True
         except Exception as exc:
-            logger.debug("写入状态文件失败（不影响主流程）: %s (%s)", self.path, exc)
+            logger.warning("写入状态文件失败（不影响主流程）: %s (%s)", self.path, exc)
             return False
 
     def _atomic_write(self, state: dict[str, Any]) -> None:

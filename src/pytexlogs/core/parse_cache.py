@@ -33,7 +33,7 @@ from .models import LogEntry, ParsedLog, level_from_value
 __all__ = ["CACHE_SCHEMA", "cache_dir", "cache_enabled", "clear_cache", "load", "store"]
 
 #: 缓存格式版本；条目结构变化时递增，旧缓存自然失效。
-CACHE_SCHEMA = 3
+CACHE_SCHEMA = 4
 
 #: 缓存文件数量上限；超出后按修改时间删除最旧的部分。
 _MAX_FILES = 128
@@ -43,6 +43,20 @@ _DEFAULT_MAX_BYTES = 64 * 1024 * 1024
 
 #: 小于该体积的日志不写缓存：写入开销接近甚至超过一次重解析。
 _DEFAULT_MIN_BYTES = 128 * 1024
+
+
+def _cached_line(raw: Any) -> int:
+    """缓存里的 ``line`` 原样转整数；只有缺失/非法值才回落到 1。
+
+    ``0`` 是合法行号（Makeindex/Nomencl 的 ``Warning line 0``），不能被
+    ``or 1`` 当成缺省值。
+    """
+    if raw is None:
+        return 1
+    try:
+        return int(raw)
+    except TypeError, ValueError:
+        return 1
 
 
 def _env_int(name: str) -> int | None:
@@ -143,7 +157,7 @@ def load(
             LogEntry(
                 level=level_from_value(item["level"]),
                 file=item.get("file", ""),
-                line=int(item.get("line", 1) or 1),
+                line=_cached_line(item.get("line")),
                 text=item.get("text", ""),
                 error_pos_text=item.get("error_pos_text", ""),
             )

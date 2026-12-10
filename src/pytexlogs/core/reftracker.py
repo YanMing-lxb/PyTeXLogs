@@ -133,19 +133,20 @@ class RefChangeTracker:
         """从共享状态文件加载上次保存的 key_counts 统计。"""
         return self._load_refs_state()[1]
 
-    def save_cache(self, keys: Iterable[str], key_counts: dict[str, int] | None = None) -> None:
+    def save_cache(self, keys: Iterable[str], key_counts: dict[str, int] | None = None) -> bool:
         """将引用键写入共享状态文件的 ``pytexlogs.refs`` 命名空间。
 
         只更新本命名空间，PyTeXMK 写在 ``pytexmk.build`` 下的构建状态原样保留。
-        键集合与计数都没变化时直接返回，避免每次构建都 fsync 一次状态文件。
+        键集合与计数都没变化时直接返回 ``True``，避免每次构建都 fsync 一次状态文件；
+        锁超时/写入失败返回 ``False``（状态写入是降级路径，不抛异常）。
         """
         new_keys = sorted(set(keys))
         if key_counts is None:
             key_counts = dict(Counter(new_keys))
         cached_keys, cached_counts = self._load_refs_state()
         if cached_keys == new_keys and cached_counts == key_counts:
-            return
-        self._store.update_refs(keys=new_keys, key_counts=key_counts)
+            return True
+        return self._store.update_refs(keys=new_keys, key_counts=key_counts)
 
     def diff(self, now_keys: Iterable[str], old_keys: Iterable[str]) -> dict[str, set[str] | bool]:
         """计算新旧引用键集合差异：新增/移除/未变。"""

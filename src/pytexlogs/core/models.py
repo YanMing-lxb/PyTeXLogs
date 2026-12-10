@@ -145,7 +145,7 @@ class BaseLogParser(ABC):
     def parse_file(self, log_path: str | Path, root_file: str | None = None) -> ParsedLog:
         """读取日志文件并委托 parse 方法解析，多编码兜底。"""
         path = Path(log_path)
-        if not path.exists():
+        if not path.is_file():
             return ParsedLog(source_path=str(path))
         root = root_file or self.root_file
         cache_id = f"{type(self).__module__}.{type(self).__qualname__}"
@@ -256,6 +256,26 @@ class ReportEntry:
     text: str = ""
     error_pos_text: str | None = None
 
+    @classmethod
+    def from_log_entry(cls, entry: LogEntry) -> ReportEntry:
+        """把运行时 ``LogEntry`` 折成报告条目（等级统一成字符串）。"""
+        level = getattr(entry, "level", "info")
+        level = getattr(level, "value", level)
+        level_str = level_from_value(level).value
+        line = getattr(entry, "line", None)
+        if line is not None:
+            try:
+                line = int(line)
+            except TypeError, ValueError:
+                line = 0
+        return cls(
+            level=level_str,
+            file=getattr(entry, "file", None) or None,
+            line=line,
+            text=getattr(entry, "text", "") or "",
+            error_pos_text=getattr(entry, "error_pos_text", None) or None,
+        )
+
 
 @dataclass(slots=True)
 class ToolResultReport:
@@ -302,16 +322,7 @@ class ToolResultReport:
         需要把单个 ``ParsedLog`` 并进报告列表时走这里——这是两套模型之间
         **唯一**的转换点，0.5 的 CLI 里原本还另抄了一份。
         """
-        entries = [
-            ReportEntry(
-                level=_resolve_level(e.level).value,
-                file=e.file or None,
-                line=e.line or None,
-                text=e.text or "",
-                error_pos_text=e.error_pos_text or None,
-            )
-            for e in parsed.entries
-        ]
+        entries = [ReportEntry.from_log_entry(e) for e in parsed.entries]
         error_count = sum(1 for e in entries if e.level == LogLevel.ERROR.value)
         warning_count = sum(1 for e in entries if e.level == LogLevel.WARNING.value)
         importance: str = "high" if error_count else "medium" if warning_count else parsed.importance
@@ -332,6 +343,11 @@ class ToolResultReport:
             stats=stats,
         )
 
+    @classmethod
+    def from_tool_result(cls, result: Any) -> ToolResultReport:
+        """把运行时 ``ToolResult`` 折成报告模型；旧调用方可继续用 ``from_parsed_log``。"""
+        return result.to_report()
+
 
 @dataclass(slots=True)
 class PipelineMeta:
@@ -348,6 +364,10 @@ class PipelineMeta:
     refs_ms: int = 0
     #: 终端汇总渲染（``print_summary``）
     render_ms: int = 0
+    #: 未产生结果的 step → 原因（unregistered/no_log/consumed/duplicate/read_error/no_result）
+    skipped_reasons: dict[str, str] = field(default_factory=dict)
+    #: 解析器抛异常的 step（与 ``parse_exception`` 报告条目对应）
+    errored_steps: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -360,6 +380,13 @@ class ReferencesReport:
     unchanged: list[str] = field(default_factory=list)
     key_counts: dict[str, int] = field(default_factory=dict)
     top_cited: list[dict[str, Any]] = field(default_factory=list)
+    #: 参考文献模式（bibtex/biber/unknown）
+    mode: str = "unknown"
+    #: 实际参与提取的 aux / bcf 文件（不存在时为空字符串）
+    aux_file: str = ""
+    bcf_file: str = ""
+    #: ``ref_tracker_translate_fn`` 生成的人类可读差异摘要（空表示未跟踪/无摘要）
+    summary: str = ""
 
 
 @dataclass(slots=True)
@@ -416,3 +443,19 @@ class ToolResult(_EntryHolder):
     def is_empty(self) -> bool:
         """判断 ToolResult 是否无任何条目。"""
         return not self.entries and not self.raw_text
+
+    def to_report(self) -> ToolResultReport:
+        """把运行时结果折成报告模型（统一转换点，替代各处手写的字典转换）。"""
+        entries = [ReportEntry.from_log_entry(entry) for entry in self.entries]
+        stats = {"entries_count": self.stats.entries_count, **self.stats.stats}
+        from .stats import recompute_stats
+
+        recompute_stats(entries, stats)
+        return ToolResultReport(
+            tool_name=self.tool_name,
+            category=self.category,
+            importance=self.importance,
+            source_path=self.source_path or None,
+            entries=entries,
+            stats=stats,
+        )

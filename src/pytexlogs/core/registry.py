@@ -75,7 +75,7 @@ class LogParserSpec:
         aux = Path(auxdir)
         for suffix in self.log_suffixes:
             p = aux / f"{jobname}{suffix}"
-            if p.exists():
+            if p.is_file():
                 return p
         return None
 

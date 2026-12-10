@@ -58,7 +58,7 @@ class XindyParser(BaseLogParser):
     def parse_file(self, log_path: str | Path, root_file: str | None = None) -> ParsedLog:
         """读取 xindy 日志文件并委托 parse 方法解析。"""
         path = Path(log_path)
-        if not path.exists():
+        if not path.is_file():
             return ParsedLog(
                 source_path=str(path),
                 tool_name="xindy",
