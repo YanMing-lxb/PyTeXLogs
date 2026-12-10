@@ -31,7 +31,7 @@ __all__ = [
 ]
 
 #: 已注册的子命令名。裸路径规范化时，首个位置 token 命中这些名字就不插入 check。
-_SUBCMDS = frozenset({"check", "summary", "export", "explain", "demo"})
+_SUBCMDS = frozenset({"check", "summary", "export", "explain", "demo", "cache", "doctor"})
 
 #: 顶层需要取值的选项。规范化扫描时不能把它们后面那个 token 当成位置参数。
 _OPTIONS_WITH_VALUE = frozenset(
@@ -48,6 +48,7 @@ _OPTIONS_WITH_VALUE = frozenset(
         "--width",
         "--baseline",
         "--completion",
+        "--config",
     }
 )
 
@@ -269,6 +270,19 @@ def _add_common_args(parser: argparse.ArgumentParser, *, suppress: bool) -> None
         help="上次的报告 JSON；只输出本次新增/变化的条目",
     )
     parser.add_argument(
+        "--config",
+        type=Path,
+        default=(argparse.SUPPRESS if suppress else None),
+        help="指定 pytexlogs.toml（默认从 cwd 向上发现，或 pyproject 的 [tool.pytexlogs]）",
+    )
+    parser.add_argument(
+        "--no-config",
+        dest="no_config",
+        action="store_true",
+        default=(argparse.SUPPRESS if suppress else False),
+        help="禁用项目配置发现",
+    )
+    parser.add_argument(
         "--recursive",
         action="store_true",
         default=(argparse.SUPPRESS if suppress else False),
@@ -355,7 +369,7 @@ def build_parser() -> argparse.ArgumentParser:
         subp.add_argument(
             "paths",
             nargs="*",
-            help="日志文件 / aux 目录（文件会直接 parse_log_file；目录会作为 auxdir 做全量解析）",
+            help="日志文件 / aux 目录（文件会直接 parse_log_file；目录会作为 auxdir 做全量解析；`-` 从 stdin 读 LaTeX 日志）",
         )
 
     p_check = sub.add_parser("check", help="检查日志，发现 ERROR 则返回 exitcode=1", parents=[common_parent])
@@ -365,6 +379,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("error", "warning"),
         default=argparse.SUPPRESS,
         help="命中所选严重度时返回 1（默认 error）",
+    )
+    p_check.add_argument(
+        "--show-ignored",
+        action="store_true",
+        help="把被 ignore 规则过滤的条目统计输出到 stderr",
     )
     p_summary = sub.add_parser("summary", help="仅打印摘要（不返回 error exitcode）", parents=[common_parent])
     _add_positional(p_summary)
@@ -387,4 +406,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="日志来源工具；限定旧提示表，避免 Biber 的 WARN - 命中 LaTeX 警告",
     )
     sub.add_parser("demo", help="跑独立库内置演示（integration_demo.run_demo）")
+
+    p_cache = sub.add_parser("cache", help="管理解析缓存（info / clear / prune）")
+    cache_sub = p_cache.add_subparsers(dest="cache_cmd", metavar="<action>", required=True)
+    p_cache_info = cache_sub.add_parser("info", help="查看缓存目录、文件数、体积与上限")
+    p_cache_info.add_argument("--json", action="store_true", help="输出 JSON")
+    p_cache_clear = cache_sub.add_parser("clear", help="清空缓存（必须显式 --yes）")
+    p_cache_clear.add_argument("--yes", action="store_true", help="确认删除，缺省只预览")
+    p_cache_clear.add_argument("--json", action="store_true", help="输出 JSON")
+    p_cache_prune = cache_sub.add_parser("prune", help="按体积/数量上限淘汰最旧缓存")
+    p_cache_prune.add_argument("--json", action="store_true", help="输出 JSON")
+
+    p_doctor = sub.add_parser("doctor", help="检查 Python / TeX / 缓存 / parser 环境")
+    p_doctor.add_argument("--probe", action="store_true", help="运行找到的 TeX 工具 --version（5 秒超时）")
+    p_doctor.add_argument("--strict", action="store_true", help="关键项缺失时返回 2")
+    p_doctor.add_argument("--json", action="store_true", help="输出 JSON")
     return parser

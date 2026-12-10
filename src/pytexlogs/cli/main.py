@@ -20,7 +20,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ..core.engine import run_pipeline
 from ..core.models import (
     LogEntry,
     LogLevel,
@@ -29,12 +28,8 @@ from ..core.models import (
     level_from_value,
 )
 from ..core.stats import recompute_stats
-from ..display import CATEGORY_LABEL, print_summary, set_summary_language
-from ..display.formatter import _t as _summary_t
-from ..display.formatter import display_width, resolve_summary_width
-from ..exporters.csv_exporter import to_csv
-from ..exporters.json_exporter import filter_by_level, to_json
-from ..exporters.sarif_exporter import to_sarif
+from ..exporters.json_exporter import filter_by_level
+from ..version import __version__
 from .args import (
     _SEVERITY_LEVEL,
     _apply_editor_template,
@@ -55,10 +50,16 @@ _MSG: dict[str, dict[str, str]] = {
         "explain_none": "没有匹配到内置建议；可先用 `pytexlogs <log>` 查看条目上下文。",
         "no_results": "（无解析结果。请传入 .log / .blg 或 aux 目录）",
         "no_new_entries": "（没有新增条目：--baseline/--severity 过滤后为空）",
+        "stdin_empty": "warning: stdin 为空，已跳过",
+        "stdin_repeated": "错误：`-` 只能出现一次（stdin 只能读一遍）",
         "parse_failures_header": "=== 解析失败 ===",
         "parse_failures_only": "存在解析失败，见上方解析失败列表",
         "parse_failure_warning": "warning: {tool} 解析失败: {type}: {msg}",
         "baseline_missing": "基线报告不存在：{path}（先用 --output 导出一次 JSON 报告）",
+        "config_error": "配置错误：{msg}",
+        "ignored_summary": "ignore 过滤：{n} 条",
+        "ignored_detail": "规则 {index}: {count}",
+        "ignored_wrap": "（{detail}）",
         "cli_error": "pytexlogs 执行失败：{type}: {msg}（设置 PYTEXLOGS_DEBUG=1 可查看堆栈）",
         "summary_title": "PyTeXLogs 摘要",
         "n_entries": "{n} 条",
@@ -74,10 +75,16 @@ _MSG: dict[str, dict[str, str]] = {
         "explain_none": "No built-in hint matched; run `pytexlogs <log>` to inspect entry context first.",
         "no_results": "(no parse result: pass a .log / .blg file or an aux directory)",
         "no_new_entries": "(no new entries: everything was filtered out by --baseline/--severity)",
+        "stdin_empty": "warning: empty stdin, skipped",
+        "stdin_repeated": "error: `-` may appear only once (stdin can be read only once)",
         "parse_failures_header": "=== Parse Failures ===",
         "parse_failures_only": "Parse failures occurred; see the parse failures list above",
         "parse_failure_warning": "warning: failed to parse {tool}: {type}: {msg}",
         "baseline_missing": "Baseline report not found: {path} (export a JSON report with --output first)",
+        "config_error": "config error: {msg}",
+        "ignored_summary": "ignored by config: {n} entries",
+        "ignored_detail": "rule {index}: {count}",
+        "ignored_wrap": " ({detail})",
         "cli_error": "pytexlogs failed: {type}: {msg} (set PYTEXLOGS_DEBUG=1 for a traceback)",
         "summary_title": "PyTeXLogs",
         "n_entries": "{n} entries",
@@ -185,7 +192,25 @@ def _collect_from_paths(paths: Sequence[str], args: Any) -> list[ToolResultRepor
     from ..easy import parse_log_file as _parse_log_file
 
     all_results: list[ToolResultReport] = []
+    # 流水线与展示层只在这一步之后才需要；放到函数内，让 ``--help`` /
+    # ``--completion`` 这类不解析日志的命令省掉约 45 ms 的 engine 导入。
+    from ..core.engine import run_pipeline
+
     for raw in paths or []:
+        if raw == "-":
+            from ..easy import parse_log_text
+            from ..utils.encoding import decode_log_bytes
+
+            data = sys.stdin.buffer.read() if hasattr(sys.stdin, "buffer") else sys.stdin.read().encode("utf-8")
+            text = decode_log_bytes(data, source="<stdin>")
+            if not text.strip():
+                print(_msg("stdin_empty", getattr(args, "lang", None)), file=sys.stderr)
+                continue
+            root = str(args.root_file) if getattr(args, "root_file", None) else None
+            parsed = parse_log_text(text, engine="pdflatex", root_file=root)
+            parsed.source_path = "<stdin>"
+            all_results.append(ToolResultReport.from_parsed_log(parsed))
+            continue
         p = Path(raw)
         if p.is_dir():
             dirs = _iter_project_dirs(p) if getattr(args, "recursive", False) else [p]
@@ -333,11 +358,47 @@ def _default_lang() -> str:
     return "zh"
 
 
+def _explicit_flags(raw_argv: Sequence[str]) -> set[str]:
+    """提取命令行显式出现的 ``--flag``（含 ``--flag=value``）。"""
+    return {token.split("=", 1)[0] for token in raw_argv if token.startswith("--")}
+
+
+def _apply_project_config(args: Any, config: Any, raw_argv: Sequence[str]) -> None:
+    """按「CLI 显式 > 配置 > argparse 默认」回填配置项。"""
+    explicit = _explicit_flags(raw_argv)
+    for attribute in ("lang", "width", "severity", "fail_on", "baseline"):
+        value = getattr(config, attribute)
+        if value is None:
+            continue
+        flag = "--" + attribute.replace("_", "-")
+        if flag in explicit:
+            continue
+        setattr(args, attribute, value)
+    args.ignore_rules = getattr(config, "ignore", ())
+
+
+def _print_ignored(counts: Sequence[int], lang: str) -> None:
+    """把 ignore 规则命中统计写到 stderr，保持 stdout 的 JSON/CSV 纯净。"""
+    total = sum(counts)
+    detail = ", ".join(
+        _msg("ignored_detail", lang, index=str(index), count=str(count)) for index, count in enumerate(counts, 1)
+    )
+    suffix = _msg("ignored_wrap", lang, detail=detail) if detail else ""
+    print(_msg("ignored_summary", lang, n=str(total)) + suffix, file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI 主函数：解析参数、执行子命令、返回退出码。"""
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    # 版本快速路径：绕开 argparse 构造与整条 CLI 导入图（engine/exporters/parser）。
+    # 只匹配「唯一参数」场景，`check --version` 之类仍交给 argparse，行为完全一致；
+    # 输出与 argparse 的 version action 逐字节相同（含换行、exit code 0）。
+    if raw_argv == ["--version"]:
+        sys.stdout.write(f"pytexlogs {__version__}\n")
+        return 0
+
     _configure_logging()
     parser = build_parser()
-    raw_argv = list(sys.argv[1:] if argv is None else argv)
     try:
         # 裸路径（``pytexlogs main.log``）在解析前补成 ``check main.log``：
         # 顶层 parser 没有 paths 位置参数，否则会以 invalid choice 退出。
@@ -352,8 +413,30 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(render_completion(args.completion, parser))
         return 0
 
+    from ..config import ConfigError, load_config
+
+    error_lang = getattr(args, "lang", None) or _default_lang()
+    try:
+        project_config = load_config(
+            getattr(args, "config", None),
+            no_config=bool(getattr(args, "no_config", False)),
+        )
+    except ConfigError as exc:
+        print(_msg("config_error", error_lang, msg=str(exc)), file=sys.stderr)
+        return 2
+    for warning in project_config.warnings:
+        print(warning, file=sys.stderr)
+    _apply_project_config(args, project_config, raw_argv)
+
     lang = getattr(args, "lang", None) or _default_lang()
+    from ..display import set_summary_language
+
     set_summary_language(lang)
+
+    paths = getattr(args, "paths", []) or []
+    if paths.count("-") > 1:
+        print(_msg("stdin_repeated", lang), file=sys.stderr)
+        return 2
 
     severity = getattr(args, "severity", "error+warning")
     fmt = getattr(args, "fmt", "text")
@@ -370,6 +453,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.subcmd is None:
             parser.print_help()
             return 0
+
+        if args.subcmd == "cache":
+            from .cache_cli import run_cache
+
+            return run_cache(args, lang)
+
+        if args.subcmd == "doctor":
+            from .doctor import run_doctor
+
+            return run_doctor(args, lang)
 
         if args.subcmd == "demo":
             from ..integration_demo import run_demo
@@ -399,8 +492,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  $ {cmd}")
             return 0
 
-        results = _collect_from_paths(getattr(args, "paths", []), args)
-        if not results:
+        results = _collect_from_paths(paths, args)
+        # 显式 stdin（``-``）为空时不能再回退扫描 cwd：否则会把“空管道”
+        # 静默变成“解析当前目录”，甚至用 cwd 的错误覆盖 stdin 的退出码。
+        if not results and "-" not in paths:
             cwd = Path.cwd()
             if _find_tex_in_dir(cwd):
                 results = _collect_from_paths([str(cwd)], args)
@@ -414,13 +509,27 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             results = _filter_against_baseline(results, Path(baseline))
 
+        ignore_rules = getattr(args, "ignore_rules", ())
+        ignore_counts: list[int] = []
+        if ignore_rules:
+            from ..core.ignore import apply_ignore
+
+            results, ignore_counts = apply_ignore(
+                results,
+                ignore_rules,
+                language=lang,
+                collect_counts=bool(getattr(args, "show_ignored", False)),
+            )
+        if getattr(args, "show_ignored", False):
+            _print_ignored(ignore_counts, lang)
+
         def _has_errors() -> bool:
             return any(r.errors for r in results)
 
         def _has_warnings() -> bool:
             return any(r.warnings for r in results)
 
-        entries_info, _min_lvl = _flatten_entries(results, severity)
+        entries_info: list[Any] = []
         # 被 --severity / --baseline 过滤到空的解析结果不再占一行统计：
         # 否则摘要会打印 "By category: compile=1" 却一条条目都没有，看着像解析成功。
         # 但解析失败（parse_exception 非空、entries 为空）必须保留：它是用户与 CI
@@ -431,14 +540,24 @@ def main(argv: list[str] | None = None) -> int:
             if _result.parse_exception:
                 parse_failures.append((_result.tool_name or "unknown", _result.parse_exception))
         has_displayable_entries = any(r.entries for r in filtered_for_output)
+        if getattr(args, "do_open", False):
+            # 只有 --open 需要扁平条目列表；JSON/CSV/SARIF 与普通文本摘要不必
+            # 为一份大报告再遍历/过滤一遍全部条目。
+            entries_info, _ = _flatten_entries(filtered_for_output, "all")
 
         output_text = ""
         if fmt == "json":
+            from ..exporters.json_exporter import to_json
+
             output_text = to_json(filtered_for_output, language=lang, include_hints=show_hints)
         elif fmt == "csv":
+            from ..exporters.csv_exporter import to_csv
+
             output_text = to_csv(filtered_for_output, language=lang, include_hints=show_hints)
             _warn_parse_failures(parse_failures, lang)
         elif fmt == "sarif":
+            from ..exporters.sarif_exporter import to_sarif
+
             output_text = _json.dumps(
                 to_sarif(filtered_for_output, language=lang, include_hints=show_hints),
                 ensure_ascii=False,
@@ -446,6 +565,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             _warn_parse_failures(parse_failures, lang)
         else:
+            from ..display import CATEGORY_LABEL, print_summary
+            from ..display.formatter import _t as _summary_t
+            from ..display.formatter import display_width, resolve_summary_width
+
             lines: list[str] = []
             layout_width = resolve_summary_width(getattr(args, "width", None))
             if has_displayable_entries:

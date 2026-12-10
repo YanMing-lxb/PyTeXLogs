@@ -26,7 +26,7 @@
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -1943,10 +1943,14 @@ _RULES: tuple[_Rule, ...] = (
 
 #: 规则 id 的固定顺序（测试用它做快照；新增规则只能追加或显式调整顺序）。
 RULE_IDS: tuple[str, ...] = tuple(rule.rule_id for rule in _RULES)
+_RULE_INDEX: dict[str, int] = {rule.rule_id: index for index, rule in enumerate(_RULES)}
+
+#: 生成器需要引擎上下文（Xe/Lua/pdfTeX 命令不同）的规则。
+_ENGINE_SCOPED_RULES = frozenset({"fontspec_font_not_found", "font_not_loadable", "tfm_font_missing", "missing_glyph"})
 
 
-def _hint_for_text_raw(text: str, tool_name: str = "") -> Hint | None:
-    """内部实现：按规则表给出建议（不做上下文替换）。"""
+def _prepare_hint_text(text: str) -> str | None:
+    """统一做空文本、引号行剥离、反斜杠归一化与散文过滤。"""
     if not text:
         return None
     normalized = _drop_quoted_lines(_normalize(text))
@@ -1957,8 +1961,24 @@ def _hint_for_text_raw(text: str, tool_name: str = "") -> Hint | None:
     # 时，续行的说明性词语不能把整帧一起吞掉（M2）。
     if _looks_like_prose(normalized) and not _has_error_flag(normalized):
         return None
+    return normalized
+
+
+def _iter_rule_matches(
+    normalized: str,
+    tool_name: str,
+    *,
+    stop_index: int | None = None,
+) -> Iterator[tuple[_Rule, Any]]:
+    """按规则表顺序产出命中的 ``(rule, context)``，不构建 Hint。
+
+    ``stop_index`` 只用于 ignore 的 rule id 快速路径：到目标规则后即可停止，
+    不扫描后面的规则；正常 hint 生成路径不传该参数。
+    """
     tool = tool_name.lower()
-    for rule in _RULES:
+    for index, rule in enumerate(_RULES):
+        if stop_index is not None and index > stop_index:
+            break
         # 工具白名单：LaTeX 专属规则不在 biber/bibtex 后端日志下触发；
         # 工具名为空（未知上下文）时保持放行。
         if rule.tools is not None and tool and tool not in rule.tools:
@@ -1970,23 +1990,57 @@ def _hint_for_text_raw(text: str, tool_name: str = "") -> Hint | None:
             context = _match_biber_case_scoped(normalized, tool_name)
         else:
             context = rule.match(normalized)
-        if not context:
-            continue
-        if rule.rule_id == "fontspec_font_not_found":
-            # 生成器需要引擎上下文：luaotfload 缓存命令只对 LuaLaTeX 给出。
-            hint = rule.build(context, tool)
-        elif rule.rule_id in {"font_not_loadable", "tfm_font_missing"}:
-            # 字体规则按引擎区分 OpenType 族找不到 / pdfTeX 缺 TFM 度量包。
-            hint = rule.build(context, tool)
-        elif rule.rule_id == "missing_glyph":
-            # 缺字形按引擎区分：已在 Xe/Lua 时不再建议换引擎。
-            hint = rule.build(context, tool)
-        else:
-            hint = rule.build(context)
+        if context:
+            yield rule, context
+
+
+def _build_rule_hint(rule: _Rule, context: Any, tool: str) -> Hint | None:
+    """按规则生成 Hint；仅字体/字形类规则需要额外的引擎参数。"""
+    if rule.rule_id in _ENGINE_SCOPED_RULES:
+        return rule.build(context, tool)
+    return rule.build(context)
+
+
+def _hint_for_text_raw(text: str, tool_name: str = "") -> Hint | None:
+    """内部实现：按规则表给出建议（不做上下文替换）。"""
+    normalized = _prepare_hint_text(text)
+    if normalized is None:
+        return None
+    for rule, context in _iter_rule_matches(normalized, tool_name):
+        hint = _build_rule_hint(rule, context, tool_name.lower())
         if hint is not None:
             # 规则 id 由规则表统一注入，生成器不必逐条重复写；这让 JSON/SARIF
             # 能稳定标识“命中了哪条规则”，而文案改动不会影响该标识。
             return replace(hint, rule_id=rule.rule_id)
+    return None
+
+
+def _rule_id_for_text(
+    text: str,
+    target_ids: frozenset[str] | set[str],
+    *,
+    tool_name: str = "",
+) -> str | None:
+    """只返回首个实际产出 Hint 的 rule_id，供 ignore 规则匹配使用。
+
+    当配置只关心部分 rule id 时，最多扫描到最后一个目标规则的位置；如果目标规则
+    之后还有别的规则可能命中，也与 ``hint_for_entry`` 的“先命中者优先”语义无关，
+    因为调用方只比较目标集合。目标规则本身若 builder 返回 ``None``，继续向后，
+    不会把“匹配到但放弃”的规则误判为命中。
+    """
+    if not target_ids:
+        return None
+    normalized = _prepare_hint_text(text)
+    if normalized is None:
+        return None
+    indices = [_RULE_INDEX[rule_id] for rule_id in target_ids if rule_id in _RULE_INDEX]
+    if not indices:
+        return None
+    tool = tool_name.lower()
+    for rule, context in _iter_rule_matches(normalized, tool_name, stop_index=max(indices)):
+        hint = _build_rule_hint(rule, context, tool)
+        if hint is not None:
+            return rule.rule_id
     return None
 
 
