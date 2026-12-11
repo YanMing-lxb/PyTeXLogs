@@ -1,0 +1,5 @@
+# 统一文本文件行尾为 LF，与 pyproject.toml 中
+# [tool.ruff.format] line-ending = "lf" 对齐。
+# 否则 Windows 上 git 检出时 autocrlf 会把 LF 转成 CRLF，
+# 导致 CI（windows-latest）上 `ruff format --check` 整文件误判为需要重排。
+* text=auto eol=lf
