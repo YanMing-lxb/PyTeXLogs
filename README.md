@@ -413,7 +413,7 @@ mychktex = "my_latex_tools.chktex:MyChktexParser"
 mylacheck = "my_latex_tools.lacheck:MyLacheckParser"
 ```
 
-加载后 `LogParserRegistry().lookup("mychktex")` 即可查找到自定义 parser，`LogParserManager().run(steps=["mychktex"], captured_outputs=...)` 即可执行解析。完整示例见 `examples/custom_parser_entrypoint.py`。
+加载后 `LogParserRegistry().lookup("mychktex")` 即可查找到自定义 parser，`LogParserManager().run(steps=["mychktex"], captured_outputs=...)` 即可执行解析。
 
 ## CI · SARIF 上传告警示例
 

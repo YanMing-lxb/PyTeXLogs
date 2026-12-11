@@ -259,7 +259,7 @@ mychktex = "my_latex_tools.chktex:MyChktexParser"
 mylacheck = "my_latex_tools.lacheck:MyLacheckParser"
 ```
 
-Once loaded, `LogParserRegistry().lookup("mychktex")` finds the custom parser, and `LogParserManager().run(steps=["mychktex"], captured_outputs=...)` executes parsing. See full example in `examples/custom_parser_entrypoint.py`.
+Once loaded, `LogParserRegistry().lookup("mychktex")` finds the custom parser, and `LogParserManager().run(steps=["mychktex"], captured_outputs=...)` executes parsing.
 
 ## CI · SARIF Upload Alert Example
 
