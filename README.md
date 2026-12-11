@@ -62,10 +62,16 @@ print_summary([parsed], use_logger=False, non_quiet=True)
     [E] article.cls:5 --> Emergency stop.
     [E] article.cls:1 --> ==> Fatal error occurred, no output PDF file
                           produced!
+
+--------------------------------------------------------------------------
+下一步：先修上面的 ERROR（按 file:line 定位）再重跑；只剩排版/字体警告且
+        PDF 正常时可继续。
 ```
 
-版式默认 74 列；窄终端或嵌入宿主工具时可传 `width=`（CLI 用 `--width`）覆盖，
-折行续行会与首行正文起始列对齐。PyTeXMK 可直接调用
+版式默认固定 74 列；窄终端或嵌入宿主工具时可传 `width=`（CLI 用 `--width`）覆盖，
+折行续行会与首行正文起始列对齐。缩进统一为 0/4/8 三档：分组标题与分隔线在 0 列，
+条目/参考文献键/统计行在 4 列，`↳` hint 与 `$` 命令在 8 列；页脚是独立块，
+由一条分隔线加 `下一步：` 引出。PyTeXMK 可直接调用
 `run_pipeline(..., summary_width=80)` 或 `print_summary(..., width=80)`。
 
 ### 3.2 CLI 一行使用
@@ -80,6 +86,12 @@ pytexlogs check build/main.log --width 60
 # 英文摘要
 pytexlogs summary ./main.log --lang en
 
+# 强制彩色（默认 auto：只在 TTY 上色；--output/JSON/CSV/SARIF 始终纯文本）
+pytexlogs check build/main.log --color always
+
+# export 的 text 摘要也支持 --color；JSON/CSV/SARIF 与 --output 仍为纯文本
+pytexlogs export --format text --color always ./build
+
 # 批量导出 SARIF，配合 GitHub Actions 上传告警
 pytexlogs export --format sarif ./build -o out.sarif
 
@@ -88,6 +100,21 @@ pytexlogs --completion bash
 
 # 递归扫描一个仓库里的多个子项目（只进入含 .log/.tex 的目录）
 pytexlogs check ./projects --recursive
+
+# 摘要里展开坏盒子数值排行，并折叠错误帧上下文
+pytexlogs check build/main.log --severity all --top-boxes 5 --min-box-pt 5 --context
+
+# 构建未产出 PDF / 日志被截断也算失败
+pytexlogs check build/main.log --fail-on-no-output
+
+# 输入路径写错、或 .fls 记录的 INPUT/OUTPUT 已缺失时也返回 1（默认只警告/报告）
+pytexlogs check ./projects --recursive --fail-on-missing-input --fail-on-fls-missing
+
+# CI 预算：警告不超过 0 条、非 ERROR 条目不超过 20 条、overfull 不超过 3 条
+pytexlogs check build/main.log --max-warnings 0 --max-non-error 20 --max-rule overfull_hbox=3
+
+# 比较两次完整的 JSON 报告（--lang 控制中文/英文摘要）
+pytexlogs diff build/last-report.json build/current-report.json --fail-on-regression --lang en
 
 # 从 stdin 读日志（UTF-16 BOM / ANSI 颜色码都能处理）
 cat build/main.log | pytexlogs check -
@@ -99,10 +126,11 @@ pytexlogs doctor --json
 ```
 
 命令职责已收窄：`check` / `summary` 负责诊断与展示，支持 `--open`、`--width`、
-`--max-entries` 等终端选项；`export` 只保留导出相关的输入、格式、过滤与报告选项；
-`explain` 只接受 `--lang`、`--root-file`、`--jobname`、`--tool` 和项目配置；
-`cache` 只保留 `info` / `clear`，缓存超限由内部自动淘汰。`demo` 已从用户 CLI 移除，
-库内 `run_demo()` 仍保留。
+`--max-entries`、`--top-boxes`、`--context` 等终端选项；`export` 保留输入、格式、过滤与报告选项，
+`--sarif-rule-style rule|level` 控制 SARIF `ruleId`（默认 `rule`），并支持文本摘要的
+`--color`（JSON/CSV/SARIF 与 `--output` 始终纯文本）；`explain` 只接受 `--lang`、
+`--root-file`、`--jobname`、`--tool` 和项目配置；`cache` 只保留 `info` / `clear`，
+缓存超限由内部自动淘汰。`demo` 已从用户 CLI 移除，库内 `run_demo()` 仍保留。
 
 **项目配置（可选）**：在项目根目录放 `pytexlogs.toml`（或写入 `pyproject.toml` 的
 `[tool.pytexlogs]`），CLI 会从当前目录向上查找；`--config PATH` 指定文件，
@@ -115,6 +143,10 @@ width = 90
 severity = "warning"
 fail_on = "error"
 baseline = "build/report.json"   # 相对配置文件所在目录
+max_warnings = 0                 # WARNING 超过 0 条即失败（ignore 之后计数）
+max_non_error = 20               # 所有非 ERROR 条目（WARNING/Info 等）预算
+[max_rule]                       # 指定规则预算，可重复多条
+overfull_hbox = 3
 
 # 每条规则的所有字段按 AND 匹配；file 支持 POSIX glob（含 **）
 [[ignore]]
@@ -146,6 +178,25 @@ pytexlogs check build/main.log --fail-on-parse-error
 
 # 警告也算失败
 pytexlogs check build/main.log --fail-on warning
+
+# 构建结局异常（fatal / no_output / truncated）也算失败
+pytexlogs check build/main.log --fail-on-no-output
+
+# 输入路径不存在 / .fls 记录的文件已缺失，默认只警告；显式打开后才返回 1
+pytexlogs check missing.log --fail-on-missing-input
+pytexlogs check build --fail-on-fls-missing
+```
+
+递归扫描 ≥2 个 job 时，摘要按 `jobname` / `auxdir` 分组，每组显示一行
+“任务 … · 构建结局 … · fls=…”；单 job 输出保持旧版式不变。
+
+`diff` 复用 `--write-report` 的完整报告，按「规则 + 文件」聚合，文案或行号变化不会
+把同一个问题拆成“已修复 + 新增”；规则 ID 漂移时再用归一化文本兜底匹配：
+
+```bash
+pytexlogs diff build/old-report.json build/new-report.json
+pytexlogs diff build/old-report.json build/new-report.json --format json
+pytexlogs diff build/old-report.json build/new-report.json --fail-on-regression  # 新增 ERROR / 结局退化 / 新增 failed step 返回 1
 ```
 
 库级等价写法：
@@ -159,7 +210,36 @@ report = run_pipeline(
     write_report_file=True,
     report_path="build/last-report.json",
 )
+print(report.pipeline.log_available, report.pipeline.diagnostics_complete)
+print(report.report_write.ok, report.report_write.path)
+print(report.pipeline.parse_failures)
 ```
+
+只做构建期诊断、不需要引用跟踪时：
+
+```python
+report = run_pipeline(jobname="main", auxdir="build", include_references=False)
+```
+
+### PyTeXMK 迁移要点（0.6.5）
+
+PyTeXMK 后续适配时优先改用下面这组公开字段，不再读取 `custom_fields` 私有键，也不再手写 `LogEntry` 重建：
+
+| 旧用法 | 新用法 |
+|---|---|
+| `report.custom_fields["_report_path"]` | `report.report_write.path` |
+| `report.custom_fields["_report_write_error"]` | `report.report_write.error` |
+| 手写 `parsed_logs()` / `LogEntry(...)` | `report.to_parsed_logs()` 或 `tool.to_parsed_log(entries=...)` |
+| `log_readable()` | `report.pipeline.log_available` |
+| `_log_looks_truncated()` | `report.pipeline.outcome` / `outcome_detail` |
+| 逐个检查 `parse_exception` | `report.pipeline.diagnostics_complete` / `parse_failures` |
+
+`hint_for_entry` 现在优先采用条目自带的 `rule_id`；PyTeXMK 转换时应保留
+`ReportEntry.rule_id`，不要重新按文本推断。
+
+旧版本报告回读时 `log_available` / `diagnostics_complete` 为 `None`（未知）；
+新流水线明确为 `True` / `False`。消费方判断“确定不可用”请用 `is False`，不要用
+真值判断把未知当成失败。
 
 退出码约定：
 
@@ -168,6 +248,11 @@ report = run_pipeline(
 | 无错误，或 `summary` 命令 | 0 |
 | `check` 命中 `--fail-on` 指定的等级 | 1 |
 | `check --fail-on-parse-error` 且存在 `parse_exception` | 1 |
+| `check --fail-on-no-output` 且构建结局为 fatal/no_output/truncated | 1 |
+| `check --fail-on-missing-input` 且输入路径不存在 | 1 |
+| `check --fail-on-fls-missing` 且 `.fls` 记录的 INPUT/OUTPUT 缺失 | 1 |
+| `check --max-warnings` / `--max-non-error` / `--max-rule` 超出预算 | 1 |
+| `diff --fail-on-regression` 且新增 ERROR、结局退化或新增 failed step | 1 |
 | 参数错误、未知子命令、配置错误、baseline 文件损坏 | 2 |
 
 参数错误（包括 `check --bad-flag`、`cache bad`、未知子命令）会向 **stderr** 打印错误
@@ -245,7 +330,7 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `sniff_tex_engine(log_path)` | 单独判断引擎类型，认不出返回 `None` |
 | `filter_severity(entries, min_level=WARNING)` | 按严重度裁剪日志条目 |
 | `aggregate_stats(obj, group_by="category\|level\|parser")` | 聚合统计 → 直方图/报表数据源；未知 `group_by` 抛 `ValueError` |
-| `run_pipeline(...)` | 完整 pipeline：发现→解析→引用→ignore→汇总→摘要→报告一体化（推荐）；`options=PipelineOptions(...)` 或显式参数覆盖配置；`ignore_specs` 与 CLI `[[ignore]]` 同语义；`show_hints`/`show_info` 控制摘要；`write_report_file=True` 写报告 |
+| `run_pipeline(...)` | 完整 pipeline：发现→解析→引用→ignore→汇总→摘要→报告一体化（推荐）；`options=PipelineOptions(...)` 或显式参数覆盖配置；`ignore_specs` 与 CLI `[[ignore]]` 同语义；`show_hints`/`show_info` 控制摘要；`write_report_file=True` 写报告；`include_references=False` 跳过引用跟踪和状态回写 |
 | `print_summary(results, ..., width=74)` | 终端友好的摘要打印；`show_info=True` 时含信息/排版/字体/图形/页面提示，`show_hints=True` 时含错误/警告汇总与可执行建议；`hint_style="brief"/"full"` 控制一行版或完整版；`show_footer=False` 可关闭统一页脚；`width` 可覆盖默认 74 列 |
 | `format_footer(has_errors=False)` | 返回统一「下一步」页脚文案；`has_errors=True` 时提示先修 ERROR |
 | `show_log_entries(entries, ..., width=74)` | 逐条日志条目可视化展示，支持 `ParsedLog` / `ToolResultReport` / `ReportEntry`；`width` 与 `print_summary` 一致 |
@@ -266,12 +351,16 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 
 | 符号 | 用途 |
 |---|---|
-| `ParsedPipelineReport` | `run_pipeline` 返回值：汇总报告 + 元数据 |
+| `ParsedPipelineReport` | `run_pipeline` 返回值：汇总报告 + 元数据；`report_write` 公开报告写盘结果；`to_parsed_logs()` 无损还原工具结果 |
 | `ParsedLog` | 单个 parser 的单次解析结果 |
 | `ToolResult` | 单个工具解析结果（Manager.run / parse_auxdir 返回） |
-| `ToolResultReport` | 报告层单工具结果（JSON 兼容等级）；`ToolResultReport.from_parsed_log(parsed)` / `from_tool_result(result)` 是转换入口，`ToolResult.to_report()` 等价 |
+| `ToolResultReport` | 报告层单工具结果（JSON 兼容等级）；`ToolResultReport.from_parsed_log(parsed)` / `from_tool_result(result)` 是转换入口，`ToolResult.to_report()` 等价；`to_parsed_log(entries=...)` 无损还原；多 job 时带 `jobname` / `auxdir` / `outcome` / `fls_file` |
+| `PipelineMeta` | 流水线元数据：`outcome` / `outcome_detail` / `step_status` / `failed_steps` / `fls_file` / `fls_missing_*` / `log_available` / `diagnostics_complete` / `parse_failures` / `references_tracked` |
 | `ToolResultStats` | 单个 ToolResult 的统计计数器结构 |
-| `LogEntry` | 单条日志条目：level / file / line / text / error_pos_text |
+| `LogEntry` | 单条日志条目：level / file / line / text / error_pos_text；可选 rule_id / line_end / page / metrics / context（坏盒子数值与错误帧上下文） |
+| `ReportEntry` | 报告层条目；`to_log_entry()` 无损还原为 `LogEntry` |
+| `ReportWriteResult` | 报告写盘结果：`attempted` / `path` / `error` / `ok` |
+| `ParseFailure` | 单个步骤的解析/读取失败：`step` / `error_type` / `message` / `log_file` |
 | `LogLevel` | 枚举：ERROR / WARNING / INFO / TYPESET / FONT / GRAPHIC / PAGE |
 | `level_from_value(value)` | 把枚举或字符串等级归一化成 `LogLevel`（报告回读与展示层共用） |
 | `BaseLogParser` | 所有自定义解析器的抽象基类 |
@@ -279,8 +368,8 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `load_report(path)` | 从 JSON 恢复 `ParsedPipelineReport` |
 | `write_report(report, path)` | 把 `ParsedPipelineReport` 写入 JSON |
 | `to_json(obj, include_hints=True, language=None)` | 结构化导出：JSON 字符串；顶层 `hints` 提供 file/line/tool/kind/text/text_en/commands/rule_id，`include_hints=False` 回到旧载荷。可选 `language`：默认中文；`language="en"` 时 hint 的 `text` 用英文（英文缺失回退中文），`text`/`text_en` 双字段仍保留 |
-| `to_csv(obj, language=None, include_hints=True)` | 结构化导出：CSV 字符串（表头 `file,line,level,category,tool,text,hint,source_path`）。可选 `language`：默认中文；`language="en"` 时 `hint` 列用英文，表头不变；`include_hints=False` 可跳过逐行 hint 计算；以 `= + - @` 等开头的单元格会加 `'` 前缀防公式注入 |
-| `to_sarif(obj, include_hints=True, language=None)` | 结构化导出：SARIF v2.1.0 最小子集 dict；`result.properties["pytexlogs/hint"]` 携带 hints。可选 `language`：默认中文；`language="en"` 时 hint 的 `text` 用英文，`text_en` 仍保留 |
+| `to_csv(obj, language=None, include_hints=True)` | 结构化导出：CSV 字符串（表头 `file,line,level,category,tool,text,hint,source_path,rule_id`）。可选 `language`：默认中文；`language="en"` 时 `hint` 列用英文，表头不变；`include_hints=False` 可跳过逐行 hint 计算；以 `= + - @` 等开头的单元格会加 `'` 前缀防公式注入 |
+| `to_sarif(obj, include_hints=True, language=None, rule_id_style="rule")` | 结构化导出：SARIF v2.1.0 最小子集 dict；`result.properties["pytexlogs/hint"]` 携带 hints。`rule_id_style="rule"`（默认）用稳定规则 ID 作 `ruleId`，`"level"` 回到按严重度聚合的旧行为。可选 `language`：默认中文；`language="en"` 时 hint 的 `text` 用英文，`text_en` 仍保留 |
 
 ### 4. 常量 / Hint 字典（面向人类）
 

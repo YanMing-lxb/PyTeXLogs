@@ -1,9 +1,121 @@
 # Changelog
 
-## v0.6.5 - 2026-12-10
+## v0.6.5 - 2026-12-11
 
 > 0.6.4 之后的收尾版本：完成 F-01～F-26 的契约修复、结构收敛、缓存试点与发布验收；
 > 同时包含此前工作区的输入兼容、`cache`/`doctor`、项目配置与 ignore 优化。
+
+### 核心解析与契约
+
+- **`\output` 坏盒子不再丢失**：`Overfull/Underfull ... has occurred while \output is active`
+  同时接受 `(7)`、`[2]`、`[]`、`[iv]` 与裸 `active`；真实 TeX 日志里的方括号页号不再被静默丢弃。
+- **构建结局建模**：`pipeline.outcome` 取 `ok / fatal / no_output / truncated / unknown`，
+  由“`No pages of output.` / `Output written on` / `Transcript written on`”与错误帧判定；
+  `check` 新增 `--fail-on-no-output`，摘要显示“构建结局：日志不完整/未产出 PDF”。
+- **稳定规则 ID 落盘**：`LogEntry` / `ReportEntry` 新增 `rule_id`，解析器优先给结构化 ID，
+  其余经 hints 规则回退。SARIF 默认 `ruleId=pytexlogs/<rule_id>`（`--sarif-rule-style level`
+  保留旧行为）；baseline 同时按规则键与旧文本键匹配，文案变化不再误报新增。
+- **坏盒子结构化数值**：新增 `line_end` / `page` / `metrics`（`kind`、`magnitude_pt`、`badness`），
+  SARIF 输出 `region.endLine`；摘要新增「最宽盒子 Top N」（`--top-boxes`，默认 5，
+  仅 `--severity info/all` 时展示）。
+- **错误帧上下文**：新增 `context` 字段收集 `Runaway argument?`、`<argument>`、`See the ...`；
+  `--context` 在 ERROR 条目下折叠展示，`text` 快照保持旧行为。
+- **`python -m pytexlogs`**：补齐 `__main__.py`，与 console script 输出逐字节一致。
+- **空结果文案修正**：没有条目被 baseline/severity 过滤时不再误报“没有新增条目”。
+
+### 修复
+
+- **缓存不再丢失结构化字段**：`parse_cache` 持久化 `rule_id` / `line_end` / `page` /
+  `metrics` / `context`，并将 `CACHE_SCHEMA` 递增到 5；同一日志缓存前后条目完全一致。
+- **`.fls` 相对路径按 `PWD` 解析**：`-output-directory` 构建不再把存在于项目根的
+  `INPUT main.tex` 误报为缺失。
+- **裸路径 CLI 参数归一化**：`--top-boxes`、`--min-box-pt`、`--sarif-rule-style`
+  放在路径前时会连同取值一起跳过，不再被 argparse 当成位置参数。
+- **CLI 报告构建事实修正**：多文件 `--write-report` 的 `outcome_detail` 取最严重结果；
+  stdin 不再写成 `<stdin>` 日志路径，CLI 报告显式标记 `references_tracked=False`。
+- **报告转换统一补 `rule_id`**：`ToolResult.to_report()` 也走「结构化优先、hints 回退」，
+  与 `from_parsed_log` / pipeline 转换保持一致。
+- **畸形基线降级为用法错误**：`--baseline` / `diff` 指向顶层为 JSON 数组或标量（非 object）的
+  报告时，映射为可读用法错误并退出码 2，不再冒 Python 堆栈到顶层处理器。
+
+### 新增命令与 CI 预算
+
+- **`pytexlogs diff OLD.json NEW.json`**：按「规则 + 文件」聚合 added / fixed / persisting，
+  支持 `--format json`、`--fail-on-regression`（新增 ERROR 返回 1）。
+- **`diff` 构建事实与双键匹配**：摘要新增 `outcome` 退化/改善与新增 failed step；
+  `--fail-on-regression` 扩展为「新增 ERROR 或 outcome 退化或新增 failed step」。
+  条目匹配改为 `(file, rule_id, level)` 与 `(file, 归一化文本, level)` 双键，规则 ID 漂移仍能判 persisting；
+  同一问题从 warning 升级为 error 不再算持续，会记为新增 ERROR。
+- **`diff --lang zh|en`**：summary、Added/Fixed/Persisting 与报告错误全部本地化。
+- **`check --max-warnings N` / `--max-rule RULE=N`**：ignore 之后、severity 之前计数；
+  项目配置新增 `max_warnings` 与 `[max_rule]`。
+- **`check --max-non-error N`**：所有非 ERROR 条目（WARNING/Info 等）总预算；配置新增
+  `max_non_error`。`--max-rule` 对缺少 `rule_id` 的旧报告先做结构化回退、再走 hints 规则。
+- **缺失输入可失败**：`check --fail-on-missing-input` 让不存在的输入路径返回 1；
+  默认仍只警告并跳过。
+- **`.fls` 缺失诊断**：`PipelineMeta` 新增 `fls_missing_inputs` / `fls_missing_outputs`，
+  `check --fail-on-fls-missing` 可将其升级为失败（默认只报告）。
+- **`run_pipeline(step_status=...)`**：`pipeline.step_status` / `failed_steps` 记录各 step 状态；
+  退出码非零且没有日志的 step 生成 `tool_failed` ERROR。
+- **`.fls` 索引**：`pipeline.fls_file` 记录本次可用的 `-recorder` 文件（早于 `.log` 视为过期），
+  不据此改写条目归属。
+- **多 job 归属**：递归模式下每个 `ToolResultReport` 带 `jobname` / `auxdir`，顶层字段保持旧语义。
+- **多 job 分组摘要**：递归结果 ≥2 个 job 时按 `(jobname, auxdir)` 分组，每组一行
+  “任务 … · 构建结局 … · fls=…”；每组只渲染一次页脚，单 job 版式不变。
+- **`check --min-box-pt PT`**：最宽盒子排行过滤低于阈值的轻微溢出（默认 0 不过滤）。
+- **诊断完整性**：新增 `log_available` / `diagnostics_complete` / `parse_failures` /
+  `outcome_detail`；解析器或日志读取失败不再被消费方误读成“零警告”。
+- **消费边界无损**：`ReportEntry.to_log_entry()` / `ToolResultReport.to_parsed_log()` /
+  `ParsedPipelineReport.to_parsed_logs()` 保留 `rule_id/metrics/context` 等字段。
+- **`hint_for_entry` rule_id 优先**：解析器给出的结构化 ID 不再被通用 `log_hint` 覆盖。
+- **轻量诊断**：`run_pipeline(include_references=False)` 跳过引用跟踪，适合每次构建的摘要。
+
+### 契约变更
+
+- `REPORT_SCHEMA_VERSION` 1 → 2 → 3（新增构建诊断与公开报告写盘结果；旧报告可读，
+  新字段按默认值回退）。
+- JSON 条目新增 `rule_id` / `line_end` / `page` / `metrics` / `context`；tool result 新增
+  `jobname` / `auxdir` / `outcome` / `fls_file`；CSV 表头末尾新增 `rule_id`。
+- `PipelineMeta` 新增 `outcome_detail` / `log_available` / `log_file` /
+  `diagnostics_complete` / `parse_failures` / `references_tracked`；
+  `ToolResultReport` 新增 `outcome` / `fls_file`。`check --fail-on-*` 与预算类开关均为
+  opt-in，默认退出码不变。
+- `ParsedPipelineReport.report_write` 替代 `custom_fields["_report_path"]` /
+  `["_report_write_error"]`；`ReportWriteResult` 提供 `attempted/path/error/ok`。
+  **旧私有键不再生成，也不做兼容读取。**
+- `ParsedPipelineReport.to_parsed_logs()`、`ToolResultReport.to_parsed_log()` 与
+  `ReportEntry.to_log_entry()` 提供无损转换；`hint_for_entry` 优先使用条目 `rule_id`。
+- `run_pipeline(..., include_references=False)` 可跳过引用跟踪与状态回写。
+- 解析器注册改为惰性加载；`parsers/__init__.py` 使用 PEP 562，导入注册中心不再
+  提前加载 Biber/XML 解析器。
+- SARIF `ruleId` 默认仍为 `pytexlogs/<rule_id>`（可用 `--sarif-rule-style level`
+  或 `rule_id_style="level"` 回退）。
+
+### 终端摘要版式
+
+- **统一 0/4/8 缩进**：等级横幅、类别框、参考文献标题、Top 引用标题与页脚标签在 0 列；
+  条目、参考文献 key、总计行、Top 引用行、头部统计在 4 列；`↳` hint 与 `$` 命令统一到
+  8 列（原命令为 10 列）。
+- **页脚独立**：摘要末尾改为「74 列分隔线 + 0 列 `下一步：`」，正文续行按标签宽度对齐；
+  不再复用 hint 的 `↳`。`format_footer()` 仍只返回文案。
+- **参考文献分块**：`[+]` / `[-]` 前新增 dim 分隔线；参考文献总计行缩进 4 列；Top 引用块
+  的收尾分隔线直接充当页脚分隔线，避免连续两条分隔线。等级组之间、等级与参考文献之间
+  增加空行。
+- **宽度固定 74**：默认仍为 `SUMMARY_TOTAL_LEN = 74`，`--width` 继续可覆盖（最小 40）。
+
+### CLI 彩色输出
+
+- 新增 `--color auto|always|never`（默认 `auto`）。`auto` 仅在 text + TTY + 未设置
+  `NO_COLOR` + `TERM != dumb` 时上色；`FORCE_COLOR=1` 视为 always。
+- `--color` 在 `check` / `summary` / `export` 子命令后均可使用；`export` 仅对 text
+  摘要生效，JSON/CSV/SARIF 与 `--output` 始终纯文本，写在子命令前的全局 `--color`
+  也不会被子命令默认值覆盖。
+- `--output`、JSON、CSV、SARIF 始终纯文本；rich 缺失时自动回落 plain。
+- 色板集中到 `display.formatter`：error `#e06c75`、warning `#e5c07b`、info `#61afef`、
+  accent `#d79921`、cyan `#56b6c2`、green `#98c379`、muted `#8b949e`、dim `#5c6370`；
+  `file:line` 用 muted，`$` 用 green。Windows 上显式关闭 rich 的 `legacy_windows`，
+  避免 Windows Terminal 支持 ANSI 却被剥色。
+- 英文页脚补齐翻译，`--lang en` 不再在末尾冒出中文。
 
 ### CLI 与流水线
 
@@ -69,10 +181,17 @@
 
 ### 测试
 
-- 全量 **891 passed, 6 skipped**（2026-12-10 0.6.5 审查修复后；以最近一次本地/CI 输出为
-  准）；`ruff check` / `ruff format --check` 全绿。
-- 新增 `tests/test_065_contracts.py`（25）、`test_065_engine_hardening.py`（8）、
-  `test_065_lazy_display.py`（4）、`test_parse_cache_parity.py`（5），覆盖 F-01～F-26 的
+- 更新 hint/command 缩进、参考文献缩进与页脚断言；新增页脚独立块、`[+]` 前分隔线、
+  Top 引用收尾分隔线复用、英文页脚等回归测试。
+- 新增 `export` 子命令前后的 `--color`、机器格式强制 plain、`FORCE_COLOR` 覆盖
+  auto 的测试；`tests/conftest.py` 统一隔离宿主的 `FORCE_COLOR` / `NO_COLOR`，
+  避免 CI/本地环境差异影响断言。
+- 新增 `tests/fixtures/latex_real/` 最小真实格式夹具，锁定 entries / rule_id / metrics /
+  outcome；新增 `tests/perf/test_recursive_smoke.py`（`CI_PERF=1`，60 目录 <3s）。
+- 全量 **997 passed**（`CI_PERF=1` 全量，0 skipped；以最近一次本地/CI 输出为准）；
+  `ruff check` / `ruff format --check` 全绿。
+- 新增 `tests/test_065_contracts.py`、`test_065_engine_hardening.py`、
+  `test_065_lazy_display.py`、`test_parse_cache_parity.py`，覆盖 F-01～F-26 的
   契约、硬化、展示隔离与缓存 parity。
 
 ## v0.6.4 - 2026-11-24
