@@ -145,5 +145,6 @@ pytexlogs --version
 - 禁止删除公共 API/别名而不保留迁移期兼容。
 - 禁止绕过 `ProjectStateStore` 直接写状态 JSON。
 - 禁止把 `rich` 从可选依赖提升为硬依赖。
+- 不在未清除注入镜像变量（`UV_DEFAULT_INDEX`）时重新生成 `uv.lock`：会回写 `pyproject.toml` 未声明的索引，破坏 CI `--locked`。
 - 不联网、不修改系统环境变量；不提交、不改用户文件，除非用户明确要求。
 - 不用“改断言/改 fixture 期望”来掩盖解析行为回归；先确认是代码错还是样本错。

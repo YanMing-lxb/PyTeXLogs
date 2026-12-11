@@ -17,6 +17,14 @@
 - `rich` 只能是可选依赖。
 - 不联网、不修改系统环境变量、不提交，除非用户明确要求。
 
+## 锁文件与依赖索引
+
+- `uv.lock` 必须随源码提交；CI 以 `uv sync --locked --dev` 严格校验锁文件与 `pyproject.toml` 一致。
+- 本机会话可能注入 `UV_DEFAULT_INDEX`（阿里云镜像），覆盖 `pyproject.toml` 声明的清华源。
+  更新/重新解析锁文件前，先在当前会话清除它（PowerShell：`Remove-Item Env:UV_DEFAULT_INDEX`）；
+  否则锁文件会回写阿里云索引，CI 的 `--locked` 会报「索引未配置」失败。
+- 改完依赖后用 `uv lock --locked` 校验（退出码 0 即一致）；不要带着镜像变量跑非锁定的 `uv sync`/`uv run` 让其自动重写锁文件。
+
 ## 验证
 
 ```bash
