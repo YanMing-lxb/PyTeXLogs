@@ -1,17 +1,26 @@
 # PyTeXLogs
 
-PyTeXLogs v0.6.5 是 LaTeX/BibTeX/Biber/Minted/Asymptote/Makeindex 日志解析库。可嵌入任意 Python 工具链。
+**LaTeX 工具链日志解析库** · 零硬依赖 · 可嵌入任意 Python 工具链 · 同时提供 CLI 与公共 API
 
-> v0.5.0 起新增：可执行建议（`hint_for_text` / `hint_for_entry`，缺宏包直接给
-> `tlmgr install` / `miktex packages install` 命令）、日志类型嗅探
-> （`sniff_bib_tool` / `sniff_index_tool` / `sniff_tex_engine` / `plan_default_steps`）、
-> `pytexlogs explain` 子命令、SARIF 规则与指纹、`--baseline/--severity/--jobname`。
->
-> 每条建议带稳定 `rule_id`（JSON `hints[].hint.rule_id`、SARIF
-> `properties["pytexlogs/hint"].rule_id`）；43 条规则的触发条件、工具作用域与误报边界见
-> [`docs/hints-reference.md`](docs/hints-reference.md)。0.6.4 起 `print_summary` 默认
-> `hint_style="brief"`（一行说明），`"full"` 才展开完整步骤与 `$ 命令`；摘要末尾由
-> `format_footer(...)` 统一给一条「下一步」。
+PyTeXLogs v0.6.5 解析 LaTeX（pdflatex / xelatex / lualatex）、BibTeX、Biber、
+Makeindex / xindy、Glossaries、Nomencl、PythonTeX、Minted、Asymptote 等工具的日志，
+产出结构化条目、可执行建议与 JSON / CSV / SARIF 报告。
+
+## 目录
+
+- [安装](#安装)
+- [应用价值 · 6 大场景](#应用价值--6-大场景)
+- [快速开始](#快速开始--3-段复制粘贴)
+  - [3.1 解析单个日志并打印摘要](#31-解析单个日志并打印摘要)
+  - [3.2 CLI 一行使用](#32-cli-一行使用)
+  - [3.3 退出码、baseline 与参数错误](#33-退出码baseline-与参数错误)
+  - [3.4 Entry Point 自定义 ChkTeX parser](#34-entry-point-自定义-chktex-parser)
+- [库级入口对照](#库级入口对照run_pipeline-vs-logparsermanagerrun)
+- [库级 vs CLI 摘要默认值](#库级-vs-cli-摘要默认值)
+- [公共 API 索引](#公共-api-索引)
+- [插件化 · Entry Point 扩展](#插件化--entry-point-扩展)
+- [CI · SARIF 上传告警示例](#ci--sarif-上传告警示例)
+- [链接](#链接)
 
 ## 安装
 
@@ -36,7 +45,7 @@ uv tool install --python 3.15 pytexlogs
 | **IDE / 编辑器集成** | VS Code LaTeX Workshop / Neovim 用户 | 错误解析散落在各插件的正则里，易漏、不一致 | `parse_log_file` + `format_editor_jumps` 直接产出 `file:line:message` |
 | **CI 质量门禁** | 科研论文仓库 / 团队文档 | CI 日志长，错误沉底；无 Code Scanning 告警 | CLI 导出 SARIF → `github/codeql-action/upload-sarif` 可视化 |
 | **本地 CLI 诊断** | 普通 LaTeX 作者 | `pdflatex` 输出几百行，错误在末尾 | `pytexlogs check main.log` 一行摘要 + Hint，退出码=1 |
-| **工具链二次开发** | latexmk / tectonic / arara 封装者 | 已有工具不诊断，重写 11 套 parser 成本高 | `parse_auxdir` 一行拿全结果 + `aggregate_stats` 直方图 |
+| **工具链二次开发** | latexmk / tectonic / arara 封装者 | 已有工具不诊断，重写 10 套 parser 成本高 | `parse_auxdir` 一行拿全结果 + `aggregate_stats` 直方图 |
 | **批量教学报表** | LaTeX 课程助教 | 批改几十个作业日志，人工统计耗时 | `pytexlogs export --format csv ./logs -o report.csv` 一键汇总 |
 | **插件化扩展** | 自定义工具开发者 | 缺少 ChkTeX / lacheck 等专属 parser | Entry Point 机制：`[project.entry-points."pytexlogs.parsers"]` 自动注册 |
 
@@ -148,13 +157,18 @@ max_non_error = 20               # 所有非 ERROR 条目（WARNING/Info 等）�
 [max_rule]                       # 指定规则预算，可重复多条
 overfull_hbox = 3
 
-# 每条规则的所有字段按 AND 匹配；file 支持 POSIX glob（含 **）
+# 每条规则的所有字段按 AND 匹配；file 支持 POSIX glob（含 **）；
+# 可选字段：rule（规则 ID）/ file（路径 glob）/ text（正则）/ tool（来源工具）
 [[ignore]]
 file = "chapters/*.tex"
 text = "Underfull .*hbox"
 
 [[ignore]]
 rule = "undefined_control"       # 与 hints.py 的 rule_id 对应
+
+[[ignore]]
+tool = "biber"
+text = "Case mismatch"
 ```
 
 `--show-ignored` 会把每条规则命中的条目数写到 stderr，stdout 的 JSON/CSV
@@ -317,20 +331,27 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 
 ## 公共 API 索引
 
-按 `__all__` 六分组：
+下列符号均由顶层包 `__all__` 导出，可直接 `from pytexlogs import ...`：
 
 ### 1. 顶层便捷 API（High-level entrypoints）
 
 | 符号 | 用途 |
 |---|---|
+| `__version__` | 包版本号字符串（如 `"0.6.5"`） |
 | `parse_log_file(path)` | 一行解析单个 .log / .blg / .ilg / .xlg 等文件（按后缀自动猜 parser）；`.bcf` 显式传入时由 Biber 提取 citekey 统计，不产生日志条目 |
 | `parse_log_text(text, engine="pdflatex")` | 一行解析字符串（captured_outputs / subprocess.stdout 场景） |
 | `parse_auxdir(jobname, auxdir, steps, captured_outputs)` | 一行扫描整个 LaTeX 辅助目录；`steps=None` 时自动并入 `captured_outputs` 的 key |
 | `plan_default_steps(jobname, auxdir)` | 按实际产物规划解析步骤，并从 `.log` 头部识别 pdflatex/xelatex/lualatex |
 | `sniff_tex_engine(log_path)` | 单独判断引擎类型，认不出返回 `None` |
+| `sniff_bib_tool(path)` | 判断 `.blg` 来自 BibTeX 还是 Biber（辅以同名 `.bcf` 兜底） |
+| `sniff_index_tool(path)` | 判断 `.ilg` 来自 makeindex 还是 xindy |
 | `filter_severity(entries, min_level=WARNING)` | 按严重度裁剪日志条目 |
 | `aggregate_stats(obj, group_by="category\|level\|parser")` | 聚合统计 → 直方图/报表数据源；未知 `group_by` 抛 `ValueError` |
-| `run_pipeline(...)` | 完整 pipeline：发现→解析→引用→ignore→汇总→摘要→报告一体化（推荐）；`options=PipelineOptions(...)` 或显式参数覆盖配置；`ignore_specs` 与 CLI `[[ignore]]` 同语义；`show_hints`/`show_info` 控制摘要；`write_report_file=True` 写报告；`include_references=False` 跳过引用跟踪和状态回写 |
+| `run_pipeline(...)` | 完整 pipeline：发现→解析→引用→ignore→汇总→摘要→报告一体化（推荐）；显式参数覆盖项目配置；`ignore_specs` 与 CLI `[[ignore]]` 同语义；`show_hints`/`show_info` 控制摘要；`write_report_file=True` 写报告；`include_references=False` 跳过引用跟踪和状态回写 |
+| `hint_for_text(text, ...)` | 按一条日志文本给出 `Hint`；无匹配返回 `None`。可传 `jobname` / `root_file` / `language` / `tool_name` 替换命令模板与隔离工具作用域 |
+| `hint_for_entry(entry, ...)` | 对 `LogEntry` / `ReportEntry` 之类的条目给出 `Hint`；优先采用条目自带的 `rule_id` |
+| `detect_missing_package(text)` | 从日志文本中识别缺失的宏包/文档类名；识别不到返回 `None` |
+| `Hint` | 一条可执行建议：`text` / `text_en` / `commands` / `commands_en` / `kind` / `rule_id` / `brief` / `brief_en` |
 | `print_summary(results, ..., width=74)` | 终端友好的摘要打印；`show_info=True` 时含信息/排版/字体/图形/页面提示，`show_hints=True` 时含错误/警告汇总与可执行建议；`hint_style="brief"/"full"` 控制一行版或完整版；`show_footer=False` 可关闭统一页脚；`width` 可覆盖默认 74 列 |
 | `format_footer(has_errors=False)` | 返回统一「下一步」页脚文案；`has_errors=True` 时提示先修 ERROR |
 | `show_log_entries(entries, ..., width=74)` | 逐条日志条目可视化展示，支持 `ParsedLog` / `ToolResultReport` / `ReportEntry`；`width` 与 `print_summary` 一致 |
@@ -370,6 +391,7 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `to_json(obj, include_hints=True, language=None)` | 结构化导出：JSON 字符串；顶层 `hints` 提供 file/line/tool/kind/text/text_en/commands/rule_id，`include_hints=False` 回到旧载荷。可选 `language`：默认中文；`language="en"` 时 hint 的 `text` 用英文（英文缺失回退中文），`text`/`text_en` 双字段仍保留 |
 | `to_csv(obj, language=None, include_hints=True)` | 结构化导出：CSV 字符串（表头 `file,line,level,category,tool,text,hint,source_path,rule_id`）。可选 `language`：默认中文；`language="en"` 时 `hint` 列用英文，表头不变；`include_hints=False` 可跳过逐行 hint 计算；以 `= + - @` 等开头的单元格会加 `'` 前缀防公式注入 |
 | `to_sarif(obj, include_hints=True, language=None, rule_id_style="rule")` | 结构化导出：SARIF v2.1.0 最小子集 dict；`result.properties["pytexlogs/hint"]` 携带 hints。`rule_id_style="rule"`（默认）用稳定规则 ID 作 `ruleId`，`"level"` 回到按严重度聚合的旧行为。可选 `language`：默认中文；`language="en"` 时 hint 的 `text` 用英文，`text_en` 仍保留 |
+| `filter_by_level(obj, min_level=None)` | 按最低严重度过滤报告/结果/条目集合，供导出前裁剪 |
 
 ### 4. 常量 / Hint 字典（面向人类）
 
@@ -382,7 +404,7 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `BIBTEX_ERROR_HINTS` | bibtex 常见错误 → 修复建议 |
 | `BIBER_WARNING_HINTS` | biber 常见警告 → 修复建议 |
 
-### 5. 11 个内置 Parser 类
+### 5. 10 个内置 Parser 类
 
 | 类名 | 对应工具 | category |
 |---|---|---|
@@ -395,9 +417,17 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `NomenclParser` | nomencl | glossary |
 | `PythontexParser` | pythontex | code |
 | `MintedParser` | minted (Pygments) | code |
-| `AsymptoteParser` | asymptote (Asymptote 绘图) | graphic |
+| `AsymptoteParser` | asymptote (Asymptote 绘图) | graphics |
 
-### 6. 演示入口
+### 6. 项目状态存储
+
+| 符号 | 用途 |
+|---|---|
+| `ProjectStateStore` | 项目状态文件读写门面：命名空间隔离 + 原子写 + 可选文件锁；多工具共享同一状态文件、各写自己的顶层键 |
+| `PROJECT_STATE_FILENAME` | 状态文件名常量（`.pytexmk_refcache.json`） |
+| `SCHEMA_VERSION` | 当前状态文件 schema 版本号 |
+
+### 7. 演示入口
 
 | 符号 | 用途 |
 |---|---|
@@ -445,6 +475,7 @@ jobs:
 ## 链接
 
 - [CHANGELOG.md](./CHANGELOG.md) · 版本变更记录
+- [规则参考手册](./docs/hints-reference.md) · 43 条规则的触发条件、工具作用域与误报边界
 - [代码修改手册](./docs/code-modification-playbook.md) · 公共 API、parser、状态存储与回归约定
 - 许可证：**GPL-3.0-or-later**（与 [LICENSE](./LICENSE) 文件一致）
 - PyPI：<https://pypi.org/project/pytexlogs/>
