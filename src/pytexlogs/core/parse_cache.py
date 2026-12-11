@@ -5,8 +5,10 @@
 - **只缓存纯函数型解析器**（默认关闭，由解析器类显式声明 ``cacheable = True``）。
   例如 LaTeX 解析结果只取决于日志文本本身；会读取同目录其它文件的解析器
   （Biber 读 ``.bcf``、Glossaries 读兄弟日志）不参与缓存，避免读到过期结果。
-- **键包含文件指纹**：绝对路径 + ``mtime_ns`` + 大小 + 解析器类名 + ``root_file``
-  + 缓存 schema + pytexlogs 版本；任一变化都会重新解析。
+- **键包含文件指纹**：绝对路径 + ``mtime_ns`` + 大小 + 日志内容短哈希 +
+  解析器类名 + ``root_file`` + 缓存 schema + pytexlogs 版本；任一变化都会重新解析。
+  内容哈希不依赖文件系统时间戳，避免同尺寸原地改写、时间戳精度不足时
+  ``mtime_ns`` 未推进而误命中旧结果。
 - **只缓存条目与元数据，不缓存 ``raw_text``**：命中后仍按原逻辑读文件，
   保证 ``ParsedLog.raw_text`` 语义不变，缓存文件也不会随日志体积膨胀。
 - **失败即降级**：任何 IO / 反序列化异常都当作未命中，不影响正常解析。
@@ -30,10 +32,18 @@ from typing import Any
 from ..version import __version__
 from .models import LogEntry, ParsedLog, level_from_value
 
-__all__ = ["CACHE_SCHEMA", "cache_dir", "cache_enabled", "clear_cache", "load", "store"]
+__all__ = [
+    "CACHE_SCHEMA",
+    "cache_dir",
+    "cache_enabled",
+    "clear_cache",
+    "content_fingerprint",
+    "load",
+    "store",
+]
 
 #: 缓存格式版本；条目结构变化时递增，旧缓存自然失效。
-CACHE_SCHEMA = 5
+CACHE_SCHEMA = 6
 
 #: 缓存文件数量上限；超出后按修改时间删除最旧的部分。
 _MAX_FILES = 128
@@ -125,7 +135,23 @@ def cache_dir() -> Path:
     return Path(base) / "pytexlogs" / "parse"
 
 
-def _signature(path: Path, root_file: str, parser_id: str, stat_result: os.stat_result) -> dict[str, Any]:
+def content_fingerprint(text: str) -> str:
+    """对读到的日志文本计算短哈希，作为缓存键的内容级依据。
+
+    ``mtime_ns``/``size`` 在同尺寸原地改写、时间戳精度不足时可能保持不变；
+    内容哈希直接取自文件文本，不依赖文件系统时间戳，确保旧结果不会挂到
+    新内容的缓存键下。
+    """
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _signature(
+    path: Path,
+    root_file: str,
+    parser_id: str,
+    stat_result: os.stat_result,
+    fingerprint: str,
+) -> dict[str, Any]:
     return {
         "schema": CACHE_SCHEMA,
         "version": __version__,
@@ -134,6 +160,7 @@ def _signature(path: Path, root_file: str, parser_id: str, stat_result: os.stat_
         "path": str(path.resolve()),
         "mtime_ns": stat_result.st_mtime_ns,
         "size": stat_result.st_size,
+        "content": fingerprint,
     }
 
 
@@ -153,11 +180,13 @@ def load(
     root_file: str,
     parser_id: str,
     stat_result: os.stat_result | None = None,
+    fingerprint: str | None = None,
 ) -> ParsedLog | None:
     """尝试读取缓存；未命中或任何异常都返回 ``None``。
 
     ``stat_result`` 由调用方在读取日志前捕获；缓存命中前会再次校验，
-    避免文件在读取期间被改写后仍返回旧条目。
+    避免文件在读取期间被改写后仍返回旧条目。``fingerprint`` 是当前读到
+    的日志内容短哈希，作为不依赖时间戳的内容级校验。
     """
     if not cache_enabled():
         return None
@@ -166,7 +195,7 @@ def load(
         current_stat = p.stat()
         if stat_result is not None and not _same_stat(stat_result, current_stat):
             return None
-        signature = _signature(p, root_file, parser_id, current_stat)
+        signature = _signature(p, root_file, parser_id, current_stat, fingerprint or "")
         cache_file = _cache_file(signature)
         if not cache_file.is_file():
             return None
@@ -208,11 +237,13 @@ def store(
     parser_id: str,
     result: ParsedLog,
     stat_result: os.stat_result | None = None,
+    fingerprint: str | None = None,
 ) -> None:
     """把解析结果写入缓存；失败静默忽略。
 
     ``stat_result`` 应来自解析开始前；若文件在解析完成后已经变化，直接放弃
-    写入，避免把旧解析结果挂到新 mtime/size 的签名下。
+    写入，避免把旧解析结果挂到新 mtime/size 的签名下。``fingerprint`` 是本次
+    解析所用文本的短哈希，写入缓存键；内容变化时键随之改变。
     """
     if not cache_enabled():
         return
@@ -225,7 +256,7 @@ def store(
             return
         if current_stat.st_size < cache_min_bytes():
             return
-        signature = _signature(p, root_file, parser_id, current_stat)
+        signature = _signature(p, root_file, parser_id, current_stat, fingerprint or "")
         payload = {
             "signature": signature,
             "tool_name": result.tool_name,

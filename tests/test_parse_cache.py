@@ -78,7 +78,11 @@ def test_cache_hit_keeps_crlf_raw_text_semantics(tmp_path: Path) -> None:
 
 
 def test_cache_does_not_store_result_if_log_changes_during_parse(tmp_path: Path) -> None:
-    """解析完成后日志被改写时，不能把旧结果写到新 mtime/size 的缓存键下。"""
+    """解析完成后日志被改写时，不能把旧结果写到新缓存键下。
+
+    新旧文本等长、改写后再把 mtime 还原到解析前，刻意制造“size 与 mtime_ns
+    都不变”的统计碰撞；此时内容哈希必须能识别变更，不能让旧结果被二次命中。
+    """
     path = tmp_path / "main.log"
     path.write_text("This is pdfTeX\n! Old error.\nl.1 \\old\n", encoding="utf-8")
     parse_cache.clear_cache()
@@ -88,7 +92,10 @@ def test_cache_does_not_store_result_if_log_changes_during_parse(tmp_path: Path)
             result = super().parse(log_text, root_file)
             target = Path(self._source_path_hint)
             if "! Old" in target.read_text(encoding="utf-8"):
+                before = target.stat()
                 target.write_text("This is pdfTeX\n! New error.\nl.2 \\new\n", encoding="utf-8")
+                # 还原时间戳，模拟文件系统时间戳未推进的同尺寸原地改写。
+                os.utime(target, (before.st_atime, before.st_mtime))
             return result
 
     MutatingParser().parse_file(path)

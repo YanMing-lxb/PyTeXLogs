@@ -27,6 +27,9 @@
 
 - **缓存不再丢失结构化字段**：`parse_cache` 持久化 `rule_id` / `line_end` / `page` /
   `metrics` / `context`，并将 `CACHE_SCHEMA` 递增到 5；同一日志缓存前后条目完全一致。
+- **缓存内容哈希防陈旧命中**：缓存键纳入日志文本短哈希（`content`），同尺寸原地改写、
+  文件系统时间戳精度不足导致 `mtime_ns` 未推进时，不再误命中旧结果；`CACHE_SCHEMA`
+  递增到 6，旧缓存自然失效。
 - **`.fls` 相对路径按 `PWD` 解析**：`-output-directory` 构建不再把存在于项目根的
   `INPUT main.tex` 误报为缺失。
 - **裸路径 CLI 参数归一化**：`--top-boxes`、`--min-box-pt`、`--sarif-rule-style`

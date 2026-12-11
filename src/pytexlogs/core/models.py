@@ -163,19 +163,27 @@ class BaseLogParser(ABC):
         cache_id = f"{type(self).__module__}.{type(self).__qualname__}"
         cache_stat: Any | None = None
         text: str | None = None
+        fingerprint: str | None = None
         if self.cacheable:
             try:
                 cache_stat = path.stat()
             except OSError:
                 cache_stat = None
         if self.cacheable and cache_stat is not None:
-            from .parse_cache import load
+            from .parse_cache import content_fingerprint, load
 
-            cached = load(path, root_file=root, parser_id=cache_id, stat_result=cache_stat)
+            text = self._read_log_text(path)
+            fingerprint = content_fingerprint(text)
+            cached = load(
+                path,
+                root_file=root,
+                parser_id=cache_id,
+                stat_result=cache_stat,
+                fingerprint=fingerprint,
+            )
             if cached is not None:
                 # 缓存不保存 raw_text：命中后仍按原逻辑读一次文件，并复用
                 # 解析器的文本归一化，保证 CRLF/BOM 语义与冷解析一致。
-                text = self._read_log_text(path)
                 try:
                     after_read = path.stat()
                 except OSError:
@@ -187,8 +195,13 @@ class BaseLogParser(ABC):
                 # 本轮不再写缓存，避免把“旧文本 + 新 stat”拼成一条错误缓存。
                 cache_stat = None
                 text = self._read_log_text(path)
+                fingerprint = content_fingerprint(text)
         if text is None:
             text = self._read_log_text(path)
+            if self.cacheable:
+                from .parse_cache import content_fingerprint
+
+                fingerprint = content_fingerprint(text)
         # 让解析器在 parse 期间能看到真实日志路径：Biber 用它找同目录 .bcf，
         # Glossaries 用它区分 .glg/.ilg，其它 parser 用它推导 source_path。
         self._source_path_hint = str(path)
@@ -214,6 +227,7 @@ class BaseLogParser(ABC):
                     parser_id=cache_id,
                     result=result,
                     stat_result=cache_stat,
+                    fingerprint=fingerprint,
                 )
         return result
 
