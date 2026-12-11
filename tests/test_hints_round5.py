@@ -1,4 +1,4 @@
-"""第 5 轮代码审查（round5-review.md）H1/M1/M2/M3/L1/L2/L4/L6/L7/L8 修复回归。"""
+"""第 5 轮代码审查 H1/M1/M2/M3/L1/L2/L4/L6/L7/L8 修复回归。"""
 
 import pytest
 

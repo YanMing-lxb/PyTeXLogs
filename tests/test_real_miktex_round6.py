@@ -1,7 +1,6 @@
-"""第 6 轮真实 MiKTeX 日志回归（round6-real-miktex.md 证据对应）。
+"""第 6 轮真实 MiKTeX 日志回归。
 
-所有 fixture 均为本机 MiKTeX 26.5 Portable 真实编译产出（不是合成正则玩具串），
-采集命令与工作目录见 ``docs/hints-research/round6-real-miktex.md``。
+所有 fixture 均为本机 MiKTeX 26.5 Portable 真实编译产出（不是合成正则玩具串）。
 
 覆盖场景：
 - B1：XeLaTeX + fontspec 找不到字族（3 个独立字形请求块 + 一条 Font not loadable）；

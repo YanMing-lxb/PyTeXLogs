@@ -1819,7 +1819,7 @@ def _build_legacy_hint(key: str) -> Hint:
     if key == "Duplicate entry key":
         # 手册行为（非逐字告警）：biber 默认跳过重复键；需要保留重复条目时加
         # `--noskipduplicates`。逐字告警片段 `Duplicate entry key` 已由真实 biber
-        # 日志核实（见 docs/hints-research/round5-review.md 修复结果 H1）。
+        # 日志核实。
         hint = replace(
             hint,
             text=hint.text + " biber 默认跳过重复键；需要保留重复条目时可用 `--noskipduplicates`。",
