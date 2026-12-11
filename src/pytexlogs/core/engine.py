@@ -90,14 +90,14 @@ def _coerce_ignore_specs(raw: Sequence[Any] | None) -> list[Any]:
             # rule/file/text/tool 属性，不能只依赖调用方恰好提供了其中一部分。
             spec = IgnoreSpec(**{key: getattr(item, key, None) for key in ("rule", "file", "text", "tool")})
         if _spec_is_empty(spec):
-            logger.warning("忽略规则没有任何条件，已跳过: %r", spec)
+            logger.warning("ignore spec has no conditions; skipped: %r", spec)
             continue
         text = getattr(spec, "text", None)
         if text:
             try:
                 re.compile(text)
             except re.error as exc:
-                logger.warning("忽略规则 %r 不是合法正则，已跳过: %s", text, exc)
+                logger.warning("ignore spec %r is not a valid regex; skipped: %s", text, exc)
                 continue
         specs.append(spec)
     return specs
@@ -112,7 +112,7 @@ def _specs_from_ignore_patterns(ignore_patterns: Sequence[str] | None) -> list[A
         try:
             re.compile(raw)
         except re.error as exc:
-            logger.warning("忽略规则 %r 不是合法正则，已跳过: %s", raw, exc)
+            logger.warning("ignore spec %r is not a valid regex; skipped: %s", raw, exc)
             continue
         specs.append(IgnoreSpec(text=raw))
     return specs
@@ -159,7 +159,7 @@ def _project_config_values(project_config: Any) -> dict[str, Any]:
     }
     unknown = set(data) - known
     if unknown:
-        logger.warning("project_config 忽略未知项: %s", sorted(unknown))
+        logger.warning("project_config: unknown keys ignored: %s", sorted(unknown))
 
     values: dict[str, Any] = {}
     lang = data.get("lang")
@@ -167,32 +167,34 @@ def _project_config_values(project_config: Any) -> dict[str, Any]:
         if lang in {"zh", "en"}:
             values["lang"] = lang
         else:
-            logger.warning("project_config.lang 只能是 zh/en，已忽略: %r", lang)
+            logger.warning("project_config.lang must be zh/en; ignored: %r", lang)
     width = data.get("width")
     if width is not None:
         if isinstance(width, int) and not isinstance(width, bool) and width > 0:
             values["width"] = width
         else:
-            logger.warning("project_config.width 必须是正整数，已忽略: %r", width)
+            logger.warning("project_config.width must be a positive integer; ignored: %r", width)
     max_entries = data.get("summary_max_entries")
     if max_entries is not None:
         if isinstance(max_entries, int) and not isinstance(max_entries, bool) and max_entries >= 0:
             values["summary_max_entries"] = max_entries
         else:
-            logger.warning("project_config.summary_max_entries 必须是非负整数，已忽略: %r", max_entries)
+            logger.warning(
+                "project_config.summary_max_entries must be a non-negative integer; ignored: %r", max_entries
+            )
     for key in ("show_hints", "show_info"):
         flag = data.get(key)
         if flag is not None:
             if isinstance(flag, bool):
                 values[key] = flag
             else:
-                logger.warning("project_config.%s 必须是 bool，已忽略: %r", key, flag)
+                logger.warning("project_config.%s must be a bool; ignored: %r", key, flag)
     translate_fn = data.get("ref_translate_fn")
     if translate_fn is not None:
         if callable(translate_fn):
             values["ref_translate_fn"] = translate_fn
         else:
-            logger.warning("project_config.ref_translate_fn 必须可调用，已忽略")
+            logger.warning("project_config.ref_translate_fn must be callable; ignored")
     ignore = data.get("ignore")
     # 空 ignore 只是 Config 的默认值，不能算“显式选择了规则集”：
     # 否则会把调用方的 ignore_patterns / ignore_specs 静默吞掉。
@@ -612,7 +614,7 @@ def _track_references(
             except Exception as exc:
                 logger.debug("保存参考文献缓存失败（不影响主流程）: %s", exc)
     except Exception as exc:
-        logger.warning("参考文献跟踪失败: %s", exc, exc_info=True)
+        logger.warning("reference tracking failed: %s", exc, exc_info=True)
         ref_report = ReferencesReport()
     return ref_report, int((time.perf_counter() - start) * 1000)
 
@@ -717,7 +719,7 @@ def _write_report_stage(
     try:
         result_path, write_error = _write_report_impl(report, actual_path)
     except Exception as exc:  # 报告写盘失败不能影响编译主流程
-        logger.warning("报告写入失败: %s", actual_path, exc_info=True)
+        logger.warning("report write failed: %s", actual_path, exc_info=True)
         result_path = None
         write_error = f"{type(exc).__name__}: {exc}"
     if result_path is not None:
@@ -771,6 +773,8 @@ def _run_pipeline_impl(
     failed_steps = [name for name, status in status_map.items() if status not in ("ok", "skipped")]
     tool_reports = list(parse_result.tool_reports)
     reported_tools = {report.tool_name for report in tool_reports}
+    # 条目文本会进 JSON/SARIF 载荷：按调用方语言出中/英，rule_id 保持稳定。
+    _lang = (language or "zh").lower()
     for name in failed_steps:
         if name in reported_tools:
             continue
@@ -786,7 +790,11 @@ def _run_pipeline_impl(
                         level="error",
                         file="",
                         line=1,
-                        text=f"工具 {name} 执行失败（退出码非零，且没有可解析日志）",
+                        text=(
+                            f"Tool {name} failed (non-zero exit code and no parseable log)"
+                            if _lang == "en"
+                            else f"工具 {name} 执行失败（退出码非零，且没有可解析日志）"
+                        ),
                         rule_id="tool_failed",
                     )
                 ],

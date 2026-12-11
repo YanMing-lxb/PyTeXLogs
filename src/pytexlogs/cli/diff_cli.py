@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ _DIFF_MSG: dict[str, dict[str, str]] = {
         "persisting": "持续",
         "report_missing": "报告不存在：{path}",
         "report_invalid": "报告格式不可用：{msg}",
+        "report_degraded": "提示：{path} 是 export 列表格式（没有 rule_id），只能按文本匹配比对；要按规则比对请用 --write-report 生成的完整报告",
         "outcome_changed": "构建结局：{old} → {new}（{trend}）",
         "trend_worse": "退化",
         "trend_better": "改善",
@@ -36,6 +38,7 @@ _DIFF_MSG: dict[str, dict[str, str]] = {
         "persisting": "Persisting",
         "report_missing": "Report not found: {path}",
         "report_invalid": "Unsupported report: {msg}",
+        "report_degraded": "note: {path} is an export list without rule_id, so entries can only be compared by text; use the full report from --write-report to compare by rule",
         "outcome_changed": "build outcome: {old} -> {new} ({trend})",
         "trend_worse": "regressed",
         "trend_better": "improved",
@@ -145,10 +148,19 @@ def _collect(report: Any) -> list[ReportEntry]:
     return list(unique.values())
 
 
-def diff_reports(old_path: str | Path, new_path: str | Path) -> DiffResult:
-    """读取两份报告并返回 added/fixed/persisting 与构建事实。"""
-    old_report = load_baseline_report(old_path)
-    new_report = load_baseline_report(new_path)
+def diff_reports(
+    old_path: str | Path,
+    new_path: str | Path,
+    *,
+    on_degraded: Callable[[str], None] | None = None,
+) -> DiffResult:
+    """读取两份报告并返回 added/fixed/persisting 与构建事实。
+
+    ``on_degraded`` 透传给 :func:`load_baseline_report`：某一侧是 export 列表
+    形状（无 ``rule_id``）时会回调，调用方据此提示“这里只能按文本比对”。
+    """
+    old_report = load_baseline_report(old_path, on_degraded=on_degraded)
+    new_report = load_baseline_report(new_path, on_degraded=on_degraded)
     old_entries = _collect(old_report)
     new_entries = _collect(new_report)
 
@@ -216,14 +228,20 @@ def _format_text(result: DiffResult, lang: str | None = None) -> str:
 
 def run_diff(args: Any, lang: str | None = None) -> int:
     """执行 ``diff`` 子命令；返回 0/1/2。"""
+    degraded: list[str] = []
     try:
-        result = diff_reports(args.old, args.new)
+        result = diff_reports(args.old, args.new, on_degraded=degraded.append)
     except FileNotFoundError as exc:
         print(_t("report_missing", lang, path=str(exc.filename)), file=sys.stderr)
         return 2
     except (ValueError, OSError, TypeError) as exc:
         # TypeError 来自顶层不是 JSON object（数组/标量）；与格式错误一样降级为用法错误。
         print(_t("report_invalid", lang, msg=str(exc)), file=sys.stderr)
+        return 2
+
+    for path in degraded:
+        print(_t("report_degraded", lang, path=path), file=sys.stderr)
+    if degraded and getattr(args, "strict_baseline", False):
         return 2
 
     if args.format == "json":

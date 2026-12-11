@@ -99,7 +99,12 @@ def _detect_editor(custom: str | None) -> list[str]:
 
 
 def _apply_editor_template(tokens: Sequence[str], file: str, line: int) -> list[str]:
-    """对编辑器命令行 tokens 应用 %f/%l 模板替换。"""
+    """对编辑器命令行 tokens 应用 %f/%l 模板替换。
+
+    未提供模板时按编辑器名补「跳到行号」的参数：VSCode 系用 ``--goto f:l``，
+    Sublime 用 ``f:l``，vim/emacs 系用 ``+l f``，Notepad++ 用 ``-n<l> f``；
+    认不出的编辑器保持旧行为（只打开文件）。
+    """
     out: list[str] = []
     for t in tokens:
         if "%f" in t or "%l" in t or "%L" in t:
@@ -109,9 +114,19 @@ def _apply_editor_template(tokens: Sequence[str], file: str, line: int) -> list[
             out.append(t)
     if not any("%" in tok for tok in tokens):
         cmd_name = Path(tokens[0]).name.lower() if tokens else ""
-        if cmd_name in {"code", "code.exe", "code.cmd", "code.bat"}:
+        # 去掉 .exe/.cmd/.bat 等后缀再匹配，覆盖 Windows 启动器变体。
+        stem = cmd_name.split(".", 1)[0]
+        if stem in {"code", "codium", "cursor", "windsurf"}:
             out.append("--goto")
             out.append(f"{file}:{line}")
+        elif stem in {"subl", "sublime_text"}:
+            out.append(f"{file}:{line}")
+        elif stem in {"nvim", "gvim", "vim", "emacs", "emacsclient"}:
+            out.append(f"+{line}")
+            out.append(file)
+        elif stem in {"notepad++", "notepadplusplus"}:
+            out.append(f"-n{line}")
+            out.append(file)
         else:
             out.append(f"{file}")
     return out
@@ -245,7 +260,7 @@ def _add_common_args(
             dest="do_open",
             action="store_true",
             default=(argparse.SUPPRESS if suppress else False),
-            help="尝试对 ERROR 条目打开编辑器跳转（默认只开第一条）",
+            help="尝试对 ERROR 条目打开编辑器跳转（默认只开第一条；VSCode/Sublime/vim/emacs/Notepad++ 自动跳行号；无文件信息的条目跳过）",
         )
         parser.add_argument(
             "--open-all",
@@ -319,6 +334,13 @@ def _add_common_args(
             type=Path,
             default=(argparse.SUPPRESS if suppress else None),
             help="上次的报告 JSON；只输出本次新增/变化的条目（用 --write-report 生成）",
+        )
+        parser.add_argument(
+            "--strict-baseline",
+            dest="strict_baseline",
+            action="store_true",
+            default=(argparse.SUPPRESS if suppress else False),
+            help="基线是 export 列表格式（无 rule_id、只能按文本比对）时视为用法错误，返回 2",
         )
         parser.add_argument(
             "--write-report",
@@ -489,7 +511,8 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "示例：pytexlogs main.log | pytexlogs main.log --open | "
             "pytexlogs Build/ --jobname main --format sarif | pytexlogs explain 'Missing character'\n"
-            "退出码：0=无错误；1=check 命中错误（或 --fail-on warning 时命中警告）；2=参数/运行异常。"
+            "退出码：0=无错误；1=命中错误/警告（check 命中错误、explain 未匹配到内置建议、"
+            "diff --fail-on-regression 检出回归）；2=参数/运行异常（含 --strict-baseline 拒绝降级基线）。"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -624,7 +647,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_diff.add_argument(
         "--fail-on-regression",
         action="store_true",
-        help="存在新增 ERROR 条目时返回 1（适合 CI 盯回归）",
+        help="存在新增 ERROR、构建结局退化或新增失败步骤时返回 1（适合 CI 盯回归）",
+    )
+    p_diff.add_argument(
+        "--strict-baseline",
+        dest="strict_baseline",
+        action="store_true",
+        help="任一侧是 export 列表格式（无 rule_id、只能按文本比对）时返回 2",
     )
     p_diff.add_argument("--output", type=Path, help="把结果写入文件而不是 stdout")
     return parser

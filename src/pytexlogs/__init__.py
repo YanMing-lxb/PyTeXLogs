@@ -35,8 +35,11 @@ __all__ = [
     "BaseLogParser",
     "BiberParser",
     "BibtexParser",
+    "Config",
+    "ConfigError",
     "GlossariesParser",
     "Hint",
+    "IgnoreSpec",
     "LatexLogParser",
     "LogEntry",
     "LogLevel",
@@ -71,6 +74,7 @@ __all__ = [
     "load_report",
     "log_editor_jumps",
     "level_from_value",
+    "load_config",
     "parse_auxdir",
     "parse_log_file",
     "parse_log_text",
@@ -119,6 +123,10 @@ _LAZY: dict[str, str] = {
     "PROJECT_STATE_FILENAME": "core.state",
     "SCHEMA_VERSION": "core.state",
     "ProjectStateStore": "core.state",
+    "Config": "config",
+    "ConfigError": "config",
+    "IgnoreSpec": "config",
+    "load_config": "config",
     "CATEGORY_LABEL": "display",
     "CATEGORY_ORDER": "display",
     "IMPORTANCE_LABEL": "display",
@@ -178,6 +186,7 @@ def __dir__() -> list[str]:
 
 
 if TYPE_CHECKING:  # pragma: no cover - 仅供类型检查器与 IDE 使用
+    from .config import Config, ConfigError, IgnoreSpec, load_config
     from .core.engine import run_pipeline
     from .core.logkind import (
         plan_default_steps,

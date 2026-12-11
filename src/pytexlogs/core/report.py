@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -160,12 +161,15 @@ def load_report(path: str | Path) -> ParsedPipelineReport:
     return dict_to_report(_load_report_dict(path))
 
 
-def load_baseline_report(path: str | Path) -> ParsedPipelineReport:
+def load_baseline_report(path: str | Path, *, on_degraded: Callable[[str], None] | None = None) -> ParsedPipelineReport:
     """加载 baseline 报告，兼容完整报告与 ``export --format json`` 的列表形状。
 
     - 完整报告：直接使用 ``tool_results``；该字段存在但为空数组也是合法基线。
     - CLI 列表形状：顶层只有 ``results``，把每项还原为 ``ToolResultReport``。
     - 两者都没有：抛 ``ValueError``，由 CLI 转为可读错误（避免静默空基线）。
+
+    ``on_degraded`` 在命中列表形状时回调（参数为路径）：列表形状没有 ``rule_id``，
+    比对只能退化为文本匹配，调用方据此提示用户而不是让它静默发生。
     """
     raw = _load_report_dict(path)
     report = dict_to_report(raw)
@@ -188,6 +192,8 @@ def load_baseline_report(path: str | Path) -> ParsedPipelineReport:
             _raise_baseline_item()
         parsed_results.append(_from_dict_simple(ToolResultReport, item))
     report.tool_results = parsed_results
+    if on_degraded is not None:
+        on_degraded(str(path))
     return report
 
 

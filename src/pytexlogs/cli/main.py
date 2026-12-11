@@ -16,7 +16,7 @@ import os
 import subprocess
 import sys
 import warnings as _w
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +55,10 @@ _MSG: dict[str, dict[str, str]] = {
         "stdin_empty": "warning: stdin 为空，已跳过",
         "stdin_repeated": "错误：`-` 只能出现一次（stdin 只能读一遍）",
         "invalid_path": "warning: {path} 不是文件也不是目录，跳过",
+        "cwd_fallback": "未提供有效输入，已回退扫描当前目录：{cwd}",
+        "other_jobs": "warning: {dir} 中还有未解析的日志：{jobs}（可用 --jobname 指定其它 job）",
+        "open_skip_no_file": "warning: {n} 条 ERROR 缺少文件信息，已跳过编辑器跳转",
+        "top_boxes_hint": "提示：--top-boxes 需要 --severity info 或 all；当前 severity 已滤掉排版提示，排行将为空",
         "missing_input_summary": "（缺失输入 {n} 个：{paths}）",
         "job_header": "任务 {job} · {auxdir} · 构建结局 {outcome}{fls}",
         "fls_missing": "（.fls 缺失：输入 {inputs} 个 / 输出 {outputs} 个；{fls}）",
@@ -63,12 +67,14 @@ _MSG: dict[str, dict[str, str]] = {
         "parse_failure_warning": "warning: {tool} 解析失败: {type}: {msg}",
         "baseline_missing": "基线报告不存在：{path}（先用 --write-report 导出一次 JSON 报告）",
         "baseline_invalid": "基线报告格式不可用：{path}（需要 tool_results 或 results 数组）",
+        "baseline_degraded": "提示：{path} 是 export 列表格式（没有 rule_id），只能按文本匹配比对；要按规则比对请用 --write-report 生成的完整报告",
         "report_write_failed": "报告写入失败：{msg}",
         "config_error": "配置错误：{msg}",
         "ignored_summary": "ignore 过滤：{n} 条",
         "ignored_detail": "规则 {index}: {count}",
         "ignored_wrap": "（{detail}）",
         "invalid_argument": "参数错误：{msg}",
+        "max_entries_negative": "--max-entries 必须是非负整数（0 表示不限制）",
         "budget_warnings_negative": "--max-warnings 必须是非负整数",
         "budget_warnings": "WARNING {count} 条超过预算 {limit}",
         "budget_non_error_negative": "--max-non-error 必须是非负整数",
@@ -97,6 +103,10 @@ _MSG: dict[str, dict[str, str]] = {
         "stdin_empty": "warning: empty stdin, skipped",
         "stdin_repeated": "error: `-` may appear only once (stdin can be read only once)",
         "invalid_path": "warning: {path} is neither a file nor a directory, skipped",
+        "cwd_fallback": "no valid input given; falling back to the current directory: {cwd}",
+        "other_jobs": "warning: {dir} has unparsed logs from other jobs: {jobs} (use --jobname to select another job)",
+        "open_skip_no_file": "warning: {n} ERROR entries have no file info; editor jump skipped",
+        "top_boxes_hint": "note: --top-boxes needs --severity info or all; the current severity filters out typesetting entries, so the ranking will be empty",
         "missing_input_summary": "(missing inputs: {n}; {paths})",
         "job_header": "Job {job} · {auxdir} · outcome {outcome}{fls}",
         "fls_missing": "(.fls missing: {inputs} inputs / {outputs} outputs; {fls})",
@@ -105,12 +115,14 @@ _MSG: dict[str, dict[str, str]] = {
         "parse_failure_warning": "warning: failed to parse {tool}: {type}: {msg}",
         "baseline_missing": "Baseline report not found: {path} (export a JSON report with --write-report first)",
         "baseline_invalid": "Baseline report format is unsupported: {path} (needs tool_results or a results array)",
+        "baseline_degraded": "note: {path} is an export list without rule_id, so entries can only be compared by text; use the full report from --write-report to compare by rule",
         "report_write_failed": "failed to write report: {msg}",
         "config_error": "config error: {msg}",
         "ignored_summary": "ignored by config: {n} entries",
         "ignored_detail": "rule {index}: {count}",
         "ignored_wrap": " ({detail})",
         "invalid_argument": "invalid argument: {msg}",
+        "max_entries_negative": "--max-entries must be a non-negative integer (0 = unlimited)",
         "budget_warnings_negative": "--max-warnings must be a non-negative integer",
         "budget_warnings": "{count} WARNING entries exceed the budget of {limit}",
         "budget_non_error_negative": "--max-non-error must be a non-negative integer",
@@ -366,6 +378,24 @@ class _CollectedResults(list[ToolResultReport]):
         self.missing: list[str] = []
 
 
+def _other_job_logs(d: Path, jobname: str) -> list[str]:
+    """目录里不属于当前 jobname 的非空 ``.log`` 的 stem（排序、去重）。
+
+    目录模式只消费 ``{jobname}.*``；同目录还有其它 job 的日志时必须让用户
+    知道它们没有被解析，而不是静默消失。零字节占位日志不提示。
+    """
+    others: set[str] = set()
+    for log in d.glob("*.log"):
+        if not log.is_file() or log.stem == jobname:
+            continue
+        try:
+            if log.stat().st_size > 0:
+                others.add(log.stem)
+        except OSError:
+            continue
+    return sorted(others)
+
+
 def _collect_from_paths(paths: Sequence[str], args: Any) -> _CollectedResults:
     """从输入路径（文件/目录）收集解析结果。
 
@@ -420,6 +450,17 @@ def _collect_from_paths(paths: Sequence[str], args: Any) -> _CollectedResults:
                     _result.outcome = results.pipeline.outcome
                     _result.fls_file = results.pipeline.fls_file
                 all_results.extend(results.tool_results)
+                other_jobs = _other_job_logs(d, jobname_here)
+                if other_jobs:
+                    print(
+                        _msg(
+                            "other_jobs",
+                            getattr(args, "lang", None),
+                            dir=str(d),
+                            jobs=", ".join(other_jobs),
+                        ),
+                        file=sys.stderr,
+                    )
         elif p.is_file():
             root = str(args.root_file) if getattr(args, "root_file", None) else None
             parsed = _parse_log_file(p, root_file=root)
@@ -567,6 +608,7 @@ def _open_entries(entries_info: Sequence[Any], args: Any) -> None:
         logger.warning("未检测到可用编辑器（--editor=auto 失败），跳过 --open")
         return
     opened = 0
+    skipped_no_file = 0
     open_all = bool(getattr(args, "open_all", False))
     for entry, _cat, _tool, _src in entries_info:
         entry_level = getattr(entry, "level", None)
@@ -577,7 +619,12 @@ def _open_entries(entries_info: Sequence[Any], args: Any) -> None:
             is_error = entry_level == "error"
         if not is_error:
             continue
-        file = getattr(entry, "file", None) or "unknown.tex"
+        file = getattr(entry, "file", None) or ""
+        if not file:
+            # 没有文件定位信息时打开 "unknown.tex" 只会让编辑器新建一个
+            # 不存在的文件；跳过并继续找下一条可跳转的 ERROR。
+            skipped_no_file += 1
+            continue
         line = int(getattr(entry, "line", 0) or 1)
         cmd = _apply_editor_template(tokens, file, line)
         if getattr(args, "dry_run", False):
@@ -590,6 +637,11 @@ def _open_entries(entries_info: Sequence[Any], args: Any) -> None:
         opened += 1
         if not open_all:
             break
+    if skipped_no_file:
+        print(
+            _msg("open_skip_no_file", getattr(args, "lang", None), n=str(skipped_no_file)),
+            file=sys.stderr,
+        )
     if opened == 0:
         logger.info("没有 ERROR 条目可跳转")
 
@@ -623,11 +675,16 @@ def _entry_key(
     return (legacy,)
 
 
-def _filter_against_baseline(results: list[ToolResultReport], baseline_path: Path) -> list[ToolResultReport]:
+def _filter_against_baseline(
+    results: list[ToolResultReport],
+    baseline_path: Path,
+    *,
+    on_degraded: Callable[[str], None] | None = None,
+) -> list[ToolResultReport]:
     """只保留「上次报告里没有」的条目（新增或文本变化的回归）。"""
     from ..core.report import load_baseline_report
 
-    report = load_baseline_report(baseline_path)
+    report = load_baseline_report(baseline_path, on_degraded=on_degraded)
     seen: set[str] = set()
     for tr in report.tool_results:
         for e in tr.entries:
@@ -661,6 +718,53 @@ def _default_lang() -> str:
 def _explicit_flags(raw_argv: Sequence[str]) -> set[str]:
     """提取命令行显式出现的 ``--flag``（含 ``--flag=value``）。"""
     return {token.split("=", 1)[0] for token in raw_argv if token.startswith("--")}
+
+
+#: 配置项 → 对应命令行长选项，用于判定「CLI 显式 > 配置」。
+_CONFIG_FLAGS: dict[str, str] = {
+    "lang": "--lang",
+    "width": "--width",
+    "severity": "--severity",
+    "fail_on": "--fail-on",
+    "baseline": "--baseline",
+    "max_entries": "--max-entries",
+    "max_warnings": "--max-warnings",
+    "max_non_error": "--max-non-error",
+    "max_rule": "--max-rule",
+}
+
+
+def _explicit_config_flags(raw_argv: Sequence[str]) -> set[str]:
+    """显式出现的配置项选项；argparse 的无歧义前缀归一到长选项名。
+
+    ``--max-e 20`` 与 ``--max-entries 20`` 对 argparse 完全等价，只按完整串
+    比对会让配置值静默盖掉用户显式写的缩写。多义前缀会被 argparse 直接判为
+    用法错误，走不到这里，所以「唯一前缀」这一步不会认错选项。
+    """
+    flags = set(_CONFIG_FLAGS.values())
+    explicit: set[str] = set()
+    for token in _explicit_flags(raw_argv):
+        if token in flags:
+            explicit.add(token)
+            continue
+        matches = [flag for flag in flags if flag.startswith(token)]
+        if len(matches) == 1:
+            explicit.add(matches[0])
+    return explicit
+
+
+def _mentions_option(raw_argv: Sequence[str], flag: str) -> bool:
+    """命令行是否显式提到 ``flag``；argparse 的无歧义前缀（如 ``--top-b``）也算。
+
+    多义前缀会被 argparse 判为用法错误，走不到这里，所以前缀判定不会认错选项。
+    ``--``（选项分隔符）长度不足，不会误判成任何长选项的前缀。
+    """
+    for token in _explicit_flags(raw_argv):
+        if token == flag:
+            return True
+        if len(token) > 2 and flag.startswith(token):
+            return True
+    return False
 
 
 def _budget_violations(
@@ -731,13 +835,12 @@ def _budget_violations(
 
 def _apply_project_config(args: Any, config: Any, raw_argv: Sequence[str]) -> None:
     """按「CLI 显式 > 配置 > argparse 默认」回填配置项。"""
-    explicit = _explicit_flags(raw_argv)
-    for attribute in ("lang", "width", "severity", "fail_on", "baseline", "max_warnings", "max_non_error"):
-        value = getattr(config, attribute)
-        if value is None:
+    explicit = _explicit_config_flags(raw_argv)
+    for attribute, flag in _CONFIG_FLAGS.items():
+        if attribute == "max_rule":
             continue
-        flag = "--" + attribute.replace("_", "-")
-        if flag in explicit:
+        value = getattr(config, attribute)
+        if value is None or flag in explicit:
             continue
         setattr(args, attribute, value)
     if config.max_rule and "--max-rule" not in explicit:
@@ -793,6 +896,7 @@ def main(argv: list[str] | None = None) -> int:
         project_config = load_config(
             getattr(args, "config", None),
             no_config=bool(getattr(args, "no_config", False)),
+            lang=error_lang,
         )
     except ConfigError as exc:
         print(_msg("config_error", error_lang, msg=str(exc)), file=sys.stderr)
@@ -821,6 +925,11 @@ def main(argv: list[str] | None = None) -> int:
     max_entries = getattr(args, "max_entries", None)
     if max_entries is None:
         max_entries = 10
+    # 负数没有可解释的语义（0 才是“不限制”），静默当成“一条都不展示”只会误导；
+    # 配置侧对负数直接报 ConfigError，命令行这里保持同一口径。
+    if max_entries < 0:
+        print(_msg("max_entries_negative", lang), file=sys.stderr)
+        return 2
     top_boxes = getattr(args, "top_boxes", None)
     if top_boxes is None:
         top_boxes = 5
@@ -829,6 +938,15 @@ def main(argv: list[str] | None = None) -> int:
     # --severity info/all 已经让过滤层保留提示级；展示层必须同步打开，
     # 否则用户看到“按 info 过滤”却只有 error/warning 两组。
     show_info = min_level.severity >= LogLevel.INFO.severity
+    # --top-boxes 只对文本摘要生效，且需要排版条目通过 severity 过滤；
+    # 用户显式请求但当前 severity 必然让排行空转时，先提示而不是静默无输出。
+    if (
+        _mentions_option(raw_argv, "--top-boxes")
+        and top_boxes
+        and fmt == "text"
+        and min_level.severity < LogLevel.TYPESET.severity
+    ):
+        print(_msg("top_boxes_hint", lang), file=sys.stderr)
 
     try:
         if args.subcmd is None:
@@ -873,7 +991,10 @@ def main(argv: list[str] | None = None) -> int:
         # 静默变成“解析当前目录”，甚至用 cwd 的错误覆盖 stdin 的退出码。
         if not results and "-" not in paths:
             cwd = Path.cwd()
-            if _find_tex_in_dir(cwd):
+            # 纯日志目录（如 Build/ 只有 main.log）同样值得回退；回退必须
+            # 明示，否则路径写错时用户不知道解析的其实是当前目录。
+            if _find_tex_in_dir(cwd) or _find_jobname_from_logs(cwd):
+                print(_msg("cwd_fallback", lang, cwd=str(cwd)), file=sys.stderr)
                 results = _collect_from_paths([str(cwd)], args)
 
         # 构建结局与“过滤前条目数”必须在 baseline/severity/ignore 之前取：
@@ -897,6 +1018,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
 
         baseline = getattr(args, "baseline", None)
+        degraded_baselines: list[str] = []
         if baseline:
             if not Path(baseline).exists():
                 # 早退而不是让 FileNotFoundError 冒到顶层：后者会打出“CLI 异常”
@@ -904,12 +1026,20 @@ def main(argv: list[str] | None = None) -> int:
                 print(_msg("baseline_missing", lang, path=str(baseline)), file=sys.stderr)
                 return 2
             try:
-                results = _filter_against_baseline(results, Path(baseline))
+                results = _filter_against_baseline(
+                    results,
+                    Path(baseline),
+                    on_degraded=degraded_baselines.append,
+                )
             except (ValueError, TypeError) as exc:
                 # TypeError 来自顶层不是 JSON object（数组/标量）；与格式错误一样
                 # 走可读用法错误，不冒到顶层通用处理器打印堆栈。
                 logger.debug("baseline 不可用: %s", exc)
                 print(_msg("baseline_invalid", lang, path=str(baseline)), file=sys.stderr)
+                return 2
+            for path in degraded_baselines:
+                print(_msg("baseline_degraded", lang, path=path), file=sys.stderr)
+            if degraded_baselines and getattr(args, "strict_baseline", False):
                 return 2
 
         ignore_rules = getattr(args, "ignore_rules", ())

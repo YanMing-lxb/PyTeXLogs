@@ -143,14 +143,27 @@ def _footer_text(has_errors: bool = False) -> str:
     return _t(_FOOTER_ERROR_TEXT if has_errors else _FOOTER_OK_TEXT)
 
 
-def format_footer(has_errors: bool = False) -> str:
+def format_footer(has_errors: bool = False, *, language: str | None = None) -> str:
     """统一的「下一步」页脚：只给动作，不重复计数。
 
     PyTeXMK 以前在摘要后自己拼「8 个警告、3 个错误，可运行 pytexmk -r」，
     与 pytexlogs 的摘要标题计数重复，还给出第二个出口。计数交给分组标题，
     页脚只保留一条可执行建议；没有 ERROR 时不再让人去修不存在的东西。
+
+    language: 仅本次调用临时覆盖语言（zh/en），返回前恢复；``None`` 沿用
+    当前上下文（``set_summary_language``）。显式指定语言时与 ``print_summary``
+    一致：临时清空注入的 translate_fn，使用内置中英对照表，调用方不必再
+    自己维护一份英文页脚。
     """
-    return _t("下一步：") + _footer_text(has_errors)
+    if language is None:
+        return _t("下一步：") + _footer_text(has_errors)
+    lang_token = _formatter._LANG.set(language.lower())
+    tfn_token = _formatter._TRANSLATE_FN.set(None)
+    try:
+        return _t("下一步：") + _footer_text(has_errors)
+    finally:
+        _formatter._LANG.reset(lang_token)
+        _formatter._TRANSLATE_FN.reset(tfn_token)
 
 
 def _format_footer_lines(
@@ -210,7 +223,8 @@ def print_summary(
     """按类别/等级分组打印日志摘要并返回拼接字符串。
 
     Args:
-        max_entries: 每个「等级 × 类别」分组最多展示的条目数；``None`` 表示全量。
+        max_entries: 每个「等级 × 类别」分组最多展示的条目数；``None`` 或 ``0``
+            表示全量（与 CLI ``--max-entries 0``、配置 ``max_entries = 0`` 同义）。
             超出部分折叠为一行「还有 N 条」，避免几十条 overfull 淹没真正的错误。
         show_hints: 是否为 ERROR/WARNING 条目追加一行可执行建议（见 :mod:`pytexlogs.hints`）。
         hint_style: ``"brief"``（默认）只输出一行说明；``"full"`` 追加完整排查步骤与命令，
@@ -317,7 +331,9 @@ def print_summary(
                 emit(cat_markup, cat_plain, log_fn)
 
                 for index, entry in enumerate(entries, start=1):
-                    if max_entries is not None and index > max_entries:
+                    # 0 与 None 一样表示全量：CLI、项目配置和库调用三处口径一致，
+                    # 负数在 CLI/配置层已被拒绝，这里也按全量兜底而不是“一条不显示”。
+                    if max_entries is not None and max_entries > 0 and index > max_entries:
                         hidden = len(entries) - (index - 1)
                         more_full = " " * ENTRY_INDENT + _t("… 还有 {n} 条（--max-entries 0 查看全部）").format(
                             n=hidden

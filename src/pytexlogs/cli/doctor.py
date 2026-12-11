@@ -34,6 +34,9 @@ _TEXT: dict[str, dict[str, str]] = {
         "parsers": "已注册 parser",
         "tools": "TeX 工具",
         "missing": "未找到",
+        "config": "项目配置",
+        "config_none": "未发现（不影响体检结论）",
+        "config_summary": "{path}（ignore {ignore} 条、lang {lang}、width {width}）",
         "ok": "关键项齐全",
         "not_ok": "关键项缺失",
     },
@@ -48,6 +51,9 @@ _TEXT: dict[str, dict[str, str]] = {
         "parsers": "registered parsers",
         "tools": "TeX tools",
         "missing": "not found",
+        "config": "project config",
+        "config_none": "none found (does not affect the verdict)",
+        "config_summary": "{path} (ignore {ignore}, lang {lang}, width {width})",
         "ok": "essential checks passed",
         "not_ok": "essential checks failed",
     },
@@ -75,6 +81,27 @@ def _parsers() -> list[str]:
         return LogParserRegistry.get_instance().all_step_names()
     except Exception as exc:  # noqa: BLE001 - doctor 不应因扩展 parser 崩溃
         return [f"<error: {type(exc).__name__}: {exc}>"]
+
+
+def _config_status() -> dict[str, Any]:
+    """当前项目实际生效的配置；只展示，不参与 ``ok`` 判定。"""
+    try:
+        from ..config import load_config
+
+        config = load_config()
+    except Exception as exc:  # noqa: BLE001 - 配置写坏也要能体检
+        return {"found": False, "error": f"{type(exc).__name__}: {exc}"}
+    if config.path is None:
+        return {"found": False}
+    return {
+        "found": True,
+        "path": str(config.path),
+        "ignore": len(config.ignore),
+        "lang": config.lang,
+        "width": config.width,
+        "severity": config.severity,
+        "warnings": list(config.warnings),
+    }
 
 
 def _probe(path: str) -> dict[str, Any]:
@@ -115,6 +142,7 @@ def collect(*, probe: bool = False) -> dict[str, Any]:
         "cache_writable": writable,
         "rich": find_spec("rich") is not None,
         "parsers": _parsers(),
+        "config": _config_status(),
         "tools": tools,
         "ok": bool(has_engine and writable),
     }
@@ -137,6 +165,21 @@ def run_doctor(args: Any, lang: str) -> int:
         print(f"  {_t(lang, 'cache')}: {cache_text} [{_t(lang, 'writable')}={report['cache_writable']}]")
         print(f"  {_t(lang, 'rich')}: {'yes' if report['rich'] else 'no'}")
         print(f"  {_t(lang, 'parsers')}: {', '.join(report['parsers'])}")
+        config = report["config"]
+        if config.get("found"):
+            print(
+                f"  {_t(lang, 'config')}: "
+                + _t(lang, "config_summary").format(
+                    path=config["path"],
+                    ignore=config["ignore"],
+                    lang=config.get("lang") or "-",
+                    width=config.get("width") or "-",
+                )
+            )
+        elif config.get("error"):
+            print(f"  {_t(lang, 'config')}: {config['error']}")
+        else:
+            print(f"  {_t(lang, 'config')}: {_t(lang, 'config_none')}")
         print(f"  {_t(lang, 'tools')}:")
         for name, info in report["tools"].items():
             if info.get("path") is None:
