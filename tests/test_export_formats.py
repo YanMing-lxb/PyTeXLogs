@@ -30,6 +30,7 @@ Transcript written on main.log.
 def test_to_json_has_keys():
     """TR-5.1：to_json 结果解析成功，含 __format__ / pytexlogs_version / meta / tool_results。"""
     from pytexlogs import version as _version
+    from pytexlogs.core.models import REPORT_SCHEMA_VERSION
 
     report = run_pipeline(captured_outputs={"pdflatex": _SAMPLE_LOG_TEXT})
     raw = to_json(report)
@@ -37,7 +38,7 @@ def test_to_json_has_keys():
 
     assert data["__format__"] == "pytexlogs-json-v1"
     assert data["pytexlogs_version"] == _version.__version__
-    assert data.get("report_schema") == 1
+    assert data.get("report_schema") == REPORT_SCHEMA_VERSION
     assert "meta" in data
     assert "tool_results" in data
 
@@ -93,7 +94,7 @@ def test_to_csv_header():
     )
     csv_text = to_csv([single_tool_result])
     first_line = csv_text.splitlines()[0]
-    assert first_line == "file,line,level,category,tool,text,hint,source_path"
+    assert first_line == "file,line,level,category,tool,text,hint,source_path,rule_id"
 
 
 def test_to_sarif_schema():
@@ -126,7 +127,7 @@ def test_to_sarif_schema():
 def test_empty_no_crash():
     """Check-5.5：空输入 to_csv / to_sarif 不抛异常，返回合法结构。"""
     csv_out = to_csv([])
-    assert csv_out.splitlines()[0] == "file,line,level,category,tool,text,hint,source_path"
+    assert csv_out.splitlines()[0] == "file,line,level,category,tool,text,hint,source_path,rule_id"
 
     sarif_out = to_sarif([])
     assert sarif_out["runs"][0]["results"] == []

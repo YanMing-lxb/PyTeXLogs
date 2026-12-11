@@ -47,6 +47,7 @@ def test_plain_text_stray_close_does_not_pop_stack() -> None:
 
 
 # --- 2. output-active 坏盒子的页号不是行号 ----------------------------------
+# 圆括号页号只是历史写法；真实日志用 ``[2]`` / ``[]``，见 test_latex_output_boxes.py。
 
 
 def test_output_active_overfull_box_uses_page_not_line() -> None:

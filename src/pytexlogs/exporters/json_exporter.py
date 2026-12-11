@@ -106,6 +106,11 @@ def _report_entry_to_log_entry(entry: ReportEntry) -> LogEntry:
         line=entry.line or 0,
         text=entry.text or "",
         error_pos_text=entry.error_pos_text or "",
+        rule_id=entry.rule_id,
+        line_end=entry.line_end,
+        page=entry.page,
+        metrics=entry.metrics,
+        context=entry.context,
     )
 
 
@@ -130,6 +135,11 @@ def _result_to_dict(tr: ToolResultReport) -> dict[str, Any]:
                 "line": e.line or 0,
                 "text": e.text or "",
                 "error_pos_text": e.error_pos_text or "",
+                "rule_id": e.rule_id or "",
+                "line_end": e.line_end,
+                "page": e.page,
+                "metrics": e.metrics or {},
+                "context": e.context or "",
             }
             for e in tr.entries
         ],
@@ -137,6 +147,10 @@ def _result_to_dict(tr: ToolResultReport) -> dict[str, Any]:
             "entries_count": tr.stats.get("entries_count", len(tr.entries)),
             "stats": {key: value for key, value in tr.stats.items() if key != "entries_count"},
         },
+        "jobname": getattr(tr, "jobname", "") or "",
+        "auxdir": getattr(tr, "auxdir", "") or "",
+        "outcome": getattr(tr, "outcome", "") or "",
+        "fls_file": getattr(tr, "fls_file", "") or "",
     }
     if tr.parse_exception is not None:
         payload["parse_exception"] = tr.parse_exception
@@ -151,6 +165,11 @@ def _log_entry_to_dict(entry: LogEntry) -> dict[str, Any]:
         "line": entry.line or 0,
         "text": entry.text or "",
         "error_pos_text": entry.error_pos_text or "",
+        "rule_id": entry.rule_id or "",
+        "line_end": entry.line_end,
+        "page": entry.page,
+        "metrics": entry.metrics or {},
+        "context": entry.context or "",
     }
 
 

@@ -10,7 +10,9 @@ from typing import Any
 
 __all__ = ["Config", "ConfigError", "IgnoreSpec", "load_config"]
 
-_ALLOWED_KEYS = frozenset({"lang", "width", "severity", "fail_on", "baseline", "ignore"})
+_ALLOWED_KEYS = frozenset(
+    {"lang", "width", "severity", "fail_on", "baseline", "ignore", "max_warnings", "max_rule", "max_non_error"}
+)
 _ALLOWED_IGNORE_KEYS = frozenset({"rule", "file", "text", "tool"})
 _SEVERITIES = frozenset({"error", "warning", "info", "all", "error+warning"})
 _FAIL_ON = frozenset({"error", "warning"})
@@ -44,6 +46,9 @@ class Config:
     severity: str | None = None
     fail_on: str | None = None
     baseline: Path | None = None
+    max_warnings: int | None = None
+    max_rule: tuple[tuple[str, int], ...] = ()
+    max_non_error: int | None = None
     ignore: tuple[IgnoreSpec, ...] = ()
     warnings: tuple[str, ...] = field(default_factory=tuple)
 
@@ -129,6 +134,32 @@ def _load_file(path: Path) -> Config:
             raise ConfigError(f"{path}: baseline 必须是非空路径字符串")
         baseline = (path.parent / baseline_raw).resolve()
 
+    max_warnings = section.get("max_warnings")
+    if max_warnings is not None and (
+        not isinstance(max_warnings, int) or isinstance(max_warnings, bool) or max_warnings < 0
+    ):
+        raise ConfigError(f"{path}: max_warnings 必须是非负整数")
+
+    max_non_error = section.get("max_non_error")
+    if max_non_error is not None and (
+        not isinstance(max_non_error, int) or isinstance(max_non_error, bool) or max_non_error < 0
+    ):
+        raise ConfigError(f"{path}: max_non_error 必须是非负整数")
+
+    max_rule_raw = section.get("max_rule")
+    max_rule: tuple[tuple[str, int], ...] = ()
+    if max_rule_raw is not None:
+        if not isinstance(max_rule_raw, dict):
+            raise ConfigError(f"{path}: max_rule 必须是 [max_rule] 表（规则名 = 上限）")
+        parsed_rules: list[tuple[str, int]] = []
+        for rule_name, limit in max_rule_raw.items():
+            if not isinstance(rule_name, str) or not rule_name:
+                raise ConfigError(f"{path}: max_rule 的规则名必须是非空字符串")
+            if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+                raise ConfigError(f"{path}: max_rule.{rule_name} 必须是非负整数")
+            parsed_rules.append((rule_name, limit))
+        max_rule = tuple(parsed_rules)
+
     return Config(
         path=path,
         lang=lang,
@@ -136,6 +167,9 @@ def _load_file(path: Path) -> Config:
         severity=severity,
         fail_on=fail_on,
         baseline=baseline,
+        max_warnings=max_warnings,
+        max_rule=max_rule,
+        max_non_error=max_non_error,
         ignore=_parse_ignore(path, section.get("ignore")),
         warnings=tuple(warnings),
     )

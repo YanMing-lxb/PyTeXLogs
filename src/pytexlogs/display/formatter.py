@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..core.models import LogLevel, ParsedLog
 
@@ -64,6 +64,8 @@ _BuiltinDictTranslations: dict[str, str] = {
     "低": "Low",
     "引用 Top": "Top Cited",
     "次引用": "citations",
+    "最宽盒子 Top {n}:": "Widest boxes Top {n}:",
+    "pt 超宽": "pt too wide",
     "新增": "Added",
     "移除": "Removed",
     "共": "Total",
@@ -73,6 +75,14 @@ _BuiltinDictTranslations: dict[str, str] = {
     "。": ".",
     "… 还有 {n} 条（--max-entries 0 查看全部）": "… and {n} more entries (--max-entries 0 for all)",
     "… 还有 {n} 条（--max-entries 0）": "… and {n} more entries (--max-entries 0)",
+    "下一步：": "Next step: ",
+    "先修上面的 ERROR（按 file:line 定位）再重跑；只剩排版/字体警告且 PDF 正常时可继续。": (
+        "Fix the ERROR above first (locate via file:line) and rerun; "
+        "if only typesetting/font warnings remain and the PDF is fine, you can continue."
+    ),
+    "按 file:line 核对上面的警告；仅排版/字体类且 PDF 正常时可继续。": (
+        "Check the warnings above by file:line; continue only if they are typesetting/font-only and the PDF is fine."
+    ),
 }
 
 
@@ -93,11 +103,21 @@ def _t(s: str) -> str:
 SUMMARY_TOTAL_LEN = 74
 MIN_SUMMARY_WIDTH = 40
 
-# 版式缩进：条目 4 列，hint 8 列，可执行命令 10 列。
+# 版式缩进：条目 4 列，hint 8 列，可执行命令与 hint 同列。
 ENTRY_INDENT = 4
 HINT_INDENT = 8
-COMMAND_INDENT = 10
+COMMAND_INDENT = 8
 MIN_ENTRY_TEXT_WIDTH = 12
+
+#: 终端色板：只在这里定义一次，rich 缺失时所有颜色都只存在于 markup 字符串里。
+COLOR_ERROR = "#e06c75"
+COLOR_WARNING = "#e5c07b"
+COLOR_INFO = "#61afef"
+COLOR_ACCENT = "#d79921"
+COLOR_CYAN = "#56b6c2"
+COLOR_GREEN = "#98c379"
+COLOR_MUTED = "#8b949e"
+COLOR_DIM = "#5c6370"
 
 
 def _char_cells(ch: str) -> int:
@@ -269,51 +289,51 @@ class _LevelDisplay:
 _LEVEL_DISPLAY: dict[str, _LevelDisplay] = {
     "error": _LevelDisplay(
         title="错误汇总",
-        symbol_markup="[bold red][E][/]",
+        symbol_markup=f"[bold {COLOR_ERROR}][E][/]",
         symbol_plain="[E]",
-        title_style="bold red",
+        title_style=f"bold {COLOR_ERROR}",
         logger_level="error",
     ),
     "warning": _LevelDisplay(
         title="警告汇总",
-        symbol_markup="[bold yellow][W][/]",
+        symbol_markup=f"[bold {COLOR_WARNING}][W][/]",
         symbol_plain="[W]",
-        title_style="bold yellow",
+        title_style=f"bold {COLOR_WARNING}",
         logger_level="warning",
     ),
     "info": _LevelDisplay(
         title="提示汇总",
-        symbol_markup="[bold blue][I][/]",
+        symbol_markup=f"[bold {COLOR_INFO}][I][/]",
         symbol_plain="[I]",
-        title_style="bold blue",
+        title_style=f"bold {COLOR_INFO}",
         logger_level="info",
     ),
     "typesetting": _LevelDisplay(
         title="排版提示汇总",
-        symbol_markup="[dim][T][/]",
+        symbol_markup=f"[{COLOR_DIM}][T][/]",
         symbol_plain="[T]",
-        title_style="dim",
+        title_style=COLOR_DIM,
         logger_level="info",
     ),
     "font": _LevelDisplay(
         title="字体提示汇总",
-        symbol_markup="[dim][F][/]",
+        symbol_markup=f"[{COLOR_DIM}][F][/]",
         symbol_plain="[F]",
-        title_style="dim",
+        title_style=COLOR_DIM,
         logger_level="info",
     ),
     "graphic": _LevelDisplay(
         title="图形提示汇总",
-        symbol_markup="[dim][G][/]",
+        symbol_markup=f"[{COLOR_DIM}][G][/]",
         symbol_plain="[G]",
-        title_style="dim",
+        title_style=COLOR_DIM,
         logger_level="info",
     ),
     "page": _LevelDisplay(
         title="页面提示汇总",
-        symbol_markup="[dim][P][/]",
+        symbol_markup=f"[{COLOR_DIM}][P][/]",
         symbol_plain="[P]",
-        title_style="dim",
+        title_style=COLOR_DIM,
         logger_level="info",
     ),
 }
@@ -403,6 +423,7 @@ def _format_entry_lines(
     cwd: str,
     width: int,
     text_len_fn: Callable[[str], int] | None = None,
+    show_context: bool = False,
 ) -> list[tuple[str, str]]:
     """返回 ``(rich markup, plain)`` 行；续行缩进与首行文本起始列对齐。"""
     level_name = getattr(entry.level, "value", str(entry.level))
@@ -421,13 +442,23 @@ def _format_entry_lines(
     first_plain = prefix_plain + chunks[0]
     first_markup = (
         f"{' ' * ENTRY_INDENT}{meta.symbol_markup} "
-        f"{_markup_escape(file_line)} [bold cyan]-->[/] {_markup_escape(chunks[0])}"
+        f"[{COLOR_MUTED}]{_markup_escape(file_line)}[/] "
+        f"[bold {COLOR_CYAN}]-->[/] {_markup_escape(chunks[0])}"
     )
     result: list[tuple[str, str]] = [(first_markup, first_plain)]
 
     continuation = " " * text_start
     for chunk in chunks[1:]:
         result.append((continuation + _markup_escape(chunk), continuation + chunk))
+
+    if show_context and getattr(entry, "context", None):
+        prefix = " " * ENTRY_INDENT + "  ↳ "
+        body_width = max(8, width - _measure(prefix, text_len_fn))
+        for raw in str(entry.context).splitlines():
+            if not raw.strip():
+                continue
+            for chunk in _wrap_text(raw.strip(), body_width, text_len_fn):
+                result.append((f"[{COLOR_DIM}]{_markup_escape(prefix + chunk)}[/]", prefix + chunk))
     return result
 
 
@@ -436,7 +467,7 @@ def _format_hint_lines(
     width: int,
     text_len_fn: Callable[[str], int] | None = None,
 ) -> list[tuple[str, str]]:
-    """返回 ``(markup, plain)`` 行：hint 挂到 8 列，命令行挂到 10 列。"""
+    """返回 ``(markup, plain)`` 行：hint 挂到 8 列，命令行与 hint 同列。"""
     if not hint:
         return []
     result: list[tuple[str, str]] = []
@@ -453,7 +484,7 @@ def _format_hint_lines(
                 text_len_fn,
             )
             first_plain = prefix_plain + chunks[0]
-            first_markup = f"{' ' * COMMAND_INDENT}[bold]$[/] {_markup_escape(chunks[0])}"
+            first_markup = f"{' ' * COMMAND_INDENT}[bold {COLOR_GREEN}]$[/] {_markup_escape(chunks[0])}"
             result.append((first_markup, first_plain))
             continuation = " " * _measure(prefix_plain, text_len_fn)
             for chunk in chunks[1:]:
@@ -466,7 +497,7 @@ def _format_hint_lines(
                 text_len_fn,
             )
             first_plain = prefix_plain + chunks[0]
-            first_markup = f"{' ' * HINT_INDENT}[cyan]↳[/] {_markup_escape(chunks[0])}"
+            first_markup = f"{' ' * HINT_INDENT}[{COLOR_CYAN}]↳[/] {_markup_escape(chunks[0])}"
             result.append((first_markup, first_plain))
             continuation = " " * _measure(prefix_plain, text_len_fn)
             for chunk in chunks[1:]:
@@ -483,15 +514,15 @@ def _format_ref_block(
     header: str,
     keys: list[str],
     symbol_style: str,
+    symbol: str = "[+]",
     width: int = SUMMARY_TOTAL_LEN,
-    indent: str = "  ",
+    indent: str = "    ",
     text_len_fn: Callable[[str], int] | None = None,
 ) -> list[tuple[str, str]]:
     """返回 ``(rich markup, plain)`` 行：``[+]/[-]`` header + 按宽度换行的 keys。"""
     if not keys:
         return []
-    symbol = "[+]" if "green" in symbol_style else "[-]"
-    header_line = f"[{symbol_style}]{symbol}[/] [bold]{_markup_escape(header)}[/]"
+    header_line = f"[{symbol_style}]{_markup_escape(symbol)}[/] [bold]{_markup_escape(header)}[/]"
     header_plain = f"{symbol} {header}"
     result: list[tuple[str, str]] = [(header_line, header_plain)]
     sorted_keys = sorted(keys)
@@ -506,8 +537,8 @@ def _format_ref_block(
         k = sorted_keys[key_idx]
         is_last = key_idx == len(sorted_keys) - 1
         sep_plain = ", " if not is_last else ""
-        k_rich = f"[cyan]{_markup_escape(k)}[/]"
-        sep_rich = "[dim], [/]" if not is_last else ""
+        k_rich = f"[{COLOR_CYAN}]{_markup_escape(k)}[/]"
+        sep_rich = f"[{COLOR_DIM}], [/]" if not is_last else ""
 
         piece_plain = k + sep_plain
         piece_rich = k_rich + sep_rich
@@ -522,7 +553,7 @@ def _format_ref_block(
                 wrapped_plain.append(current_plain)
             if _measure(k, text_len_fn) > effective_plain_width:
                 k_trunc = _shorten_middle(k, effective_plain_width, text_len_fn)
-                wrapped_rich.append(f"[cyan]{_markup_escape(k_trunc)}[/]")
+                wrapped_rich.append(f"[{COLOR_CYAN}]{_markup_escape(k_trunc)}[/]")
                 wrapped_plain.append(k_trunc)
                 key_idx += 1
             current_plain = ""
@@ -532,6 +563,64 @@ def _format_ref_block(
         wrapped_plain.append(current_plain)
 
     result.extend((indent + rich, indent + plain) for rich, plain in zip(wrapped_rich, wrapped_plain, strict=True))
+    return result
+
+
+def _format_top_boxes(
+    entries: list[Any],
+    top_n: int = 5,
+    width: int = SUMMARY_TOTAL_LEN,
+    text_len_fn: Callable[[str], int] | None = None,
+    cwd: str = "",
+    min_box_pt: float = 0.0,
+) -> list[tuple[str, str]]:
+    """返回 ``(rich markup, plain)`` 行：按 ``magnitude_pt`` 排行的最宽盒子。
+
+    只统计带结构化数值的 Overfull 条目；老日志或 ``lines`` 尾部无法解析时
+    没有 ``magnitude_pt``，不参与排行，摘要布局与旧版保持一致。
+    ``min_box_pt`` 用于过滤低于阈值的轻微溢出；<=0 时保留全部。
+    """
+    if top_n <= 0:
+        return []
+    ranked = [
+        entry
+        for entry in entries
+        if isinstance(getattr(entry, "metrics", None), dict)
+        and isinstance(entry.metrics.get("magnitude_pt"), (int, float))
+        and float(entry.metrics["magnitude_pt"]) >= float(min_box_pt)
+    ]
+    if not ranked:
+        return []
+    ranked.sort(
+        key=lambda entry: (
+            -float(entry.metrics["magnitude_pt"]),
+            str(getattr(entry, "file", "") or ""),
+            int(getattr(entry, "line", 0) or 0),
+        )
+    )
+    ranked = ranked[:top_n]
+
+    title_plain = f"(*) [{_t('排版提示')}] {_t('最宽盒子 Top {n}:').format(n=len(ranked))}"
+    title_line = f"[bold](*)[/] [bold]{_markup_escape(title_plain[4:])}[/]"
+    result: list[tuple[str, str]] = [(title_line, title_plain)]
+
+    max_text = max(f"{float(entry.metrics['magnitude_pt']):.2f}pt" for entry in ranked)
+    for rank, entry in enumerate(ranked, 1):
+        magnitude = f"{float(entry.metrics['magnitude_pt']):.2f}pt"
+        location = _display_path(str(getattr(entry, "file", "") or ""), cwd or str(Path.cwd()))
+        line_no = int(getattr(entry, "line", 0) or 0)
+        end_line = getattr(entry, "line_end", None)
+        if isinstance(end_line, int) and end_line > line_no > 0:
+            location = f"{location}:{line_no}-{end_line}"
+        elif line_no > 0:
+            location = f"{location}:{line_no}"
+        room = max(12, width - 8 - len(max_text) - 2)
+        location = _truncate_to(location, room, text_len_fn)
+        prefix = f"    ({rank}) "
+        line = f"{prefix}[{COLOR_CYAN}]{magnitude:>{len(max_text)}}[/]  {_markup_escape(location)}"
+        line_plain = f"{prefix}{magnitude:>{len(max_text)}}  {location}"
+        result.append((line, line_plain))
+
     return result
 
 
@@ -549,7 +638,7 @@ def _format_top_cited(
         return []
 
     sep_plain = "-" * width
-    sep_line = f"[dim]{sep_plain}[/]"
+    sep_line = f"[{COLOR_DIM}]{sep_plain}[/]"
     title_plain = f"(*) [{_t('参考文献')}] {_t('引用 Top')} {top_n}:"
     title_line = f"[bold](*)[/] [bold]{_markup_escape(title_plain[4:])}[/]"
     result: list[tuple[str, str]] = [(sep_line, sep_plain), (title_line, title_plain)]
@@ -566,7 +655,7 @@ def _format_top_cited(
         key_padded = key_plain.ljust(key_width)
         rank_str = f"({rank})".ljust(rank_width)
         count_str = str(count).rjust(count_width)
-        line = f"    {rank_str} [cyan]{_markup_escape(key_padded)}[/]  [bold]{count_str}[/] {_t('次引用')}"
+        line = f"    {rank_str} [{COLOR_CYAN}]{_markup_escape(key_padded)}[/]  [bold]{count_str}[/] {_t('次引用')}"
         line_plain = f"    {rank_str} {key_padded}  {count_str} {_t('次引用')}"
         result.append((line, line_plain))
 

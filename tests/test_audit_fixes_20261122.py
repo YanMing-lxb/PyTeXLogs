@@ -253,7 +253,7 @@ def test_csv_can_skip_hint_computation() -> None:
     parsed = ParsedLog(entries=[entry], tool_name="pdflatex", category="compile")
 
     header, row = to_csv(parsed, include_hints=False).splitlines()
-    assert header == "file,line,level,category,tool,text,hint,source_path"
+    assert header == "file,line,level,category,tool,text,hint,source_path,rule_id"
     assert row.split(",")[6] == ""
 
 

@@ -87,3 +87,20 @@ def test_programmatic_call_does_not_touch_global_import_mode(lazy_recorder: list
     with contextlib.redirect_stdout(io.StringIO()):
         assert _entry.main(["--help"]) == 0
     assert lazy_recorder == []
+
+
+def test_python_dash_m_entry_matches_console_output() -> None:
+    """``python -m pytexlogs`` 与 ``pytexlogs`` 的 ``--version`` 输出逐字节一致。"""
+    env = dict(os.environ, PYTHONPATH=str(SRC), PYTHONIOENCODING="utf-8")
+    env.pop("PYTEXLOGS_NO_LAZY_IMPORTS", None)
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytexlogs", "--version"],
+        cwd=SRC.parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == f"pytexlogs {_entry.__version__}\n"

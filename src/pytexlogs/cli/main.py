@@ -23,6 +23,7 @@ from typing import Any
 from ..core.models import (
     LogLevel,
     ParsedPipelineReport,
+    ParseFailure,
     PipelineMeta,
     ToolResultReport,
 )
@@ -49,8 +50,14 @@ _MSG: dict[str, dict[str, str]] = {
         "explain_none": "没有匹配到内置建议；可先用 `pytexlogs <log>` 查看条目上下文。",
         "no_results": "（无解析结果。请传入 .log / .blg 或 aux 目录）",
         "no_new_entries": "（没有新增条目：--baseline/--severity 过滤后为空）",
+        "clean": "（解析完成：没有 error/warning）",
+        "build_outcome": "（构建结局：{detail}）",
         "stdin_empty": "warning: stdin 为空，已跳过",
         "stdin_repeated": "错误：`-` 只能出现一次（stdin 只能读一遍）",
+        "invalid_path": "warning: {path} 不是文件也不是目录，跳过",
+        "missing_input_summary": "（缺失输入 {n} 个：{paths}）",
+        "job_header": "任务 {job} · {auxdir} · 构建结局 {outcome}{fls}",
+        "fls_missing": "（.fls 缺失：输入 {inputs} 个 / 输出 {outputs} 个；{fls}）",
         "parse_failures_header": "=== 解析失败 ===",
         "parse_failures_only": "存在解析失败，见上方解析失败列表",
         "parse_failure_warning": "warning: {tool} 解析失败: {type}: {msg}",
@@ -61,6 +68,15 @@ _MSG: dict[str, dict[str, str]] = {
         "ignored_summary": "ignore 过滤：{n} 条",
         "ignored_detail": "规则 {index}: {count}",
         "ignored_wrap": "（{detail}）",
+        "invalid_argument": "参数错误：{msg}",
+        "budget_warnings_negative": "--max-warnings 必须是非负整数",
+        "budget_warnings": "WARNING {count} 条超过预算 {limit}",
+        "budget_non_error_negative": "--max-non-error 必须是非负整数",
+        "budget_non_error": "非 ERROR 条目 {count} 条超过预算 {limit}",
+        "budget_rule": "规则 {rule} 命中 {count} 条，超过预算 {limit}",
+        "budget_spec": "--max-rule 需要 RULE=N 形式，收到 {spec}",
+        "budget_limit_int": "--max-rule {rule} 的上限必须是整数",
+        "budget_limit_negative": "--max-rule {rule} 的上限必须是非负整数",
         "cli_error": "pytexlogs 执行失败：{type}: {msg}（设置 PYTEXLOGS_DEBUG=1 可查看堆栈）",
         "summary_title": "PyTeXLogs 摘要",
         "n_entries": "{n} 条",
@@ -76,8 +92,14 @@ _MSG: dict[str, dict[str, str]] = {
         "explain_none": "No built-in hint matched; run `pytexlogs <log>` to inspect entry context first.",
         "no_results": "(no parse result: pass a .log / .blg file or an aux directory)",
         "no_new_entries": "(no new entries: everything was filtered out by --baseline/--severity)",
+        "clean": "(parse complete: no errors or warnings)",
+        "build_outcome": "(build outcome: {detail})",
         "stdin_empty": "warning: empty stdin, skipped",
         "stdin_repeated": "error: `-` may appear only once (stdin can be read only once)",
+        "invalid_path": "warning: {path} is neither a file nor a directory, skipped",
+        "missing_input_summary": "(missing inputs: {n}; {paths})",
+        "job_header": "Job {job} · {auxdir} · outcome {outcome}{fls}",
+        "fls_missing": "(.fls missing: {inputs} inputs / {outputs} outputs; {fls})",
         "parse_failures_header": "=== Parse Failures ===",
         "parse_failures_only": "Parse failures occurred; see the parse failures list above",
         "parse_failure_warning": "warning: failed to parse {tool}: {type}: {msg}",
@@ -88,6 +110,15 @@ _MSG: dict[str, dict[str, str]] = {
         "ignored_summary": "ignored by config: {n} entries",
         "ignored_detail": "rule {index}: {count}",
         "ignored_wrap": " ({detail})",
+        "invalid_argument": "invalid argument: {msg}",
+        "budget_warnings_negative": "--max-warnings must be a non-negative integer",
+        "budget_warnings": "{count} WARNING entries exceed the budget of {limit}",
+        "budget_non_error_negative": "--max-non-error must be a non-negative integer",
+        "budget_non_error": "{count} non-ERROR entries exceed the budget of {limit}",
+        "budget_rule": "rule {rule} matched {count} entries, exceeding the budget of {limit}",
+        "budget_spec": "--max-rule expects RULE=N, got {spec}",
+        "budget_limit_int": "--max-rule {rule} limit must be an integer",
+        "budget_limit_negative": "--max-rule {rule} limit must be a non-negative integer",
         "cli_error": "pytexlogs failed: {type}: {msg} (set PYTEXLOGS_DEBUG=1 for a traceback)",
         "summary_title": "PyTeXLogs",
         "n_entries": "{n} entries",
@@ -105,6 +136,26 @@ def _msg(key: str, lang: str | None = None, **fields: str) -> str:
     """取本地化提示文案；未知语言回退中文。"""
     table = _MSG.get((lang or "zh").lower(), _MSG["zh"])
     return table[key].format(**fields)
+
+
+#: 构建结局的人话解释（仅异常结局需要展示；ok/unknown 不打扰用户）。
+_BUILD_OUTCOME_LABELS: dict[str, str] = {
+    "zh": {
+        "fatal": "构建失败，出现致命错误，未完成输出",
+        "truncated": "日志不完整，构建可能被中止（未看到 Transcript written）",
+        "no_output": "未产出任何页面（No pages of output）",
+    },
+    "en": {
+        "fatal": "build failed with a fatal error, no output produced",
+        "truncated": "incomplete log, the build was probably aborted (no Transcript written)",
+        "no_output": "no pages of output",
+    },
+}
+
+
+def _outcome_label(outcome: str, lang: str | None) -> str:
+    """把 outcome 转成可读文案；未知语言/未知结局返回空串。"""
+    return _BUILD_OUTCOME_LABELS.get((lang or "zh").lower(), _BUILD_OUTCOME_LABELS["zh"]).get(outcome, "")
 
 
 def _warn_parse_failures(failures: Sequence[tuple[str, dict[str, str]]], lang: str) -> None:
@@ -141,6 +192,154 @@ def _configure_logging() -> None:
     root.propagate = False
 
 
+def _stdout_is_tty() -> bool:
+    """安全判断 stdout 是否为终端；异常流对象按非 TTY 处理。"""
+    try:
+        return bool(sys.stdout.isatty())
+    except AttributeError, ValueError:  # pragma: no cover - 异常流对象
+        return False
+
+
+def _rich_available() -> bool:
+    """rich 仍是可选依赖；不可用时 CLI 必须无条件回落纯文本。"""
+    try:
+        import rich.console  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+def _should_use_color(mode: str | None, fmt: str, output: Path | None) -> bool:
+    """按 --color / NO_COLOR / FORCE_COLOR / TTY 决定文本摘要是否着色。
+
+    - 非 text 格式与 --output 永远 plain（机器格式/落盘不能混 ANSI）。
+    - always 优先于 NO_COLOR；auto 才看 NO_COLOR 与 TTY。
+    - rich 缺失时即使 always 也回落 plain。
+    """
+    if fmt != "text" or output is not None:
+        return False
+    mode = (mode or "auto").lower()
+    if mode == "never" or mode not in ("auto", "always"):
+        return False
+    if not _rich_available():
+        return False
+    if mode == "always":
+        return True
+    if os.environ.get("NO_COLOR"):
+        return False
+    if os.environ.get("FORCE_COLOR") not in (None, "", "0"):
+        return True
+    if os.environ.get("TERM", "").lower() == "dumb":
+        return False
+    return _stdout_is_tty()
+
+
+def _print_colored_summary(
+    header_lines: list[tuple[str, str]],
+    parsed_logs: list[ToolResultReport],
+    summary_kwargs: dict[str, Any],
+    width: int,
+    *,
+    force: bool,
+    job_sections: list[tuple[str, str, list[ToolResultReport]]] | None = None,
+) -> bool:
+    """用 rich 直接渲染彩色摘要；成功返回 True，rich 不可用返回 False。
+
+    CLI 的 plain 路径仍走 ``stream=StringIO``；这里只负责 TTY 显示，
+    因此不返回字符串。``_RICH_CONSOLE`` 临时接管，结束后恢复，避免
+    同进程多次调用（测试/嵌入式）互相污染。
+    """
+    try:
+        from rich.console import Console
+    except Exception:  # pragma: no cover - 可选依赖
+        return False
+
+    from ..display import printer as _printer
+
+    old_console = getattr(_printer, "_RICH_CONSOLE", None)
+    try:
+        console = Console(
+            highlight=False,
+            markup=True,
+            soft_wrap=False,
+            width=width,
+            force_terminal=True if force else None,
+            color_system="truecolor" if force else None,
+            no_color=False if force else None,
+            # Windows Terminal 支持 ANSI；legacy_windows=True 会让 rich 剥掉
+            # 所有样式，--color always 必须关闭它。
+            legacy_windows=False,
+        )
+        _printer._RICH_CONSOLE = console
+        for markup, _plain in header_lines:
+            console.print(markup, width=width)
+        console.print("")
+        if job_sections:
+            last = len(job_sections) - 1
+            for index, (markup, _plain, reports) in enumerate(job_sections):
+                if index:
+                    console.print("")
+                console.print(markup, width=width)
+                section_kwargs = {**summary_kwargs, "show_footer": index == last}
+                if reports:
+                    section_kwargs["jobname"] = getattr(reports[0], "jobname", "") or section_kwargs.get("jobname")
+                _printer.print_report_summary(reports, stream=None, **section_kwargs)
+        else:
+            _printer.print_report_summary(parsed_logs, stream=None, **summary_kwargs)
+    finally:
+        _printer._RICH_CONSOLE = old_console
+    return True
+
+
+def _job_sections(reports: list[ToolResultReport], lang: str) -> list[tuple[str, str, list[ToolResultReport]]]:
+    """把多 job 结果按 ``(jobname, auxdir)`` 分组；单 job 返回空列表走旧渲染。"""
+    groups: dict[tuple[str, str], list[ToolResultReport]] = {}
+    for report in reports:
+        key = (getattr(report, "jobname", "") or "", getattr(report, "auxdir", "") or "")
+        groups.setdefault(key, []).append(report)
+    if len(groups) < 2:
+        return []
+
+    from ..display.formatter import _markup_escape
+
+    sections: list[tuple[str, str, list[ToolResultReport]]] = []
+    for (jobname, auxdir), items in sorted(groups.items(), key=lambda item: item[0]):
+        outcome = next(
+            (item.outcome for item in items if getattr(item, "outcome", "") not in ("", "unknown")),
+            "unknown",
+        )
+        fls_file = next((item.fls_file for item in items if getattr(item, "fls_file", "")), "")
+        fls_field = f" · fls={Path(fls_file).name}" if fls_file else ""
+        plain = _msg(
+            "job_header",
+            lang,
+            job=jobname or "?",
+            auxdir=auxdir or ".",
+            outcome=outcome,
+            fls=fls_field,
+        )
+        sections.append((f"[bold]{_markup_escape(plain)}[/]", plain, items))
+    return sections
+
+
+def _collect_fls_missing(results: Sequence[ToolResultReport]) -> tuple[list[str], list[str]]:
+    """汇总各结果 ``.fls`` 的缺失 INPUT/OUTPUT；无 ``.fls`` 时返回空列表。"""
+    from ..core.fls import inspect_fls
+
+    inputs: set[str] = set()
+    outputs: set[str] = set()
+    seen: set[str] = set()
+    for result in results:
+        fls_file = getattr(result, "fls_file", "") or ""
+        if not fls_file or fls_file in seen:
+            continue
+        seen.add(fls_file)
+        report = inspect_fls(fls_file)
+        inputs.update(report.missing_inputs)
+        outputs.update(report.missing_outputs)
+    return sorted(inputs), sorted(outputs)
+
+
 def _iter_project_dirs(root: Path) -> list[Path]:
     """递归找出真正含日志/源码的目录，避免对空目录也跑一遍 pipeline。
 
@@ -155,7 +354,19 @@ def _iter_project_dirs(root: Path) -> list[Path]:
     return sorted(candidates, key=lambda p: (p != root, p.as_posix()))
 
 
-def _collect_from_paths(paths: Sequence[str], args: Any) -> list[ToolResultReport]:
+class _CollectedResults(list[ToolResultReport]):
+    """解析结果列表 + 收集到的缺失输入路径。
+
+    保持 ``_collect_from_paths(paths, args)`` 的两参数签名不变：测试与
+    下游可能 monkeypatch 该函数，新增关键字参数会让它们直接 TypeError。
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.missing: list[str] = []
+
+
+def _collect_from_paths(paths: Sequence[str], args: Any) -> _CollectedResults:
     """从输入路径（文件/目录）收集解析结果。
 
     CLI 的规范类型是**报告模型**（``ToolResultReport``）：``run_pipeline`` 本来
@@ -165,7 +376,7 @@ def _collect_from_paths(paths: Sequence[str], args: Any) -> list[ToolResultRepor
     """
     from ..easy import parse_log_file as _parse_log_file
 
-    all_results: list[ToolResultReport] = []
+    all_results = _CollectedResults()
     # 流水线与展示层只在这一步之后才需要；放到函数内，让 ``--help`` /
     # ``--completion`` 这类不解析日志的命令省掉约 45 ms 的 engine 导入。
     from ..core.engine import run_pipeline
@@ -200,13 +411,28 @@ def _collect_from_paths(paths: Sequence[str], args: Any) -> list[ToolResultRepor
                     print_terminal=False,
                     root_file=str(args.root_file) if getattr(args, "root_file", None) else None,
                 )
+                for _result in results.tool_results:
+                    # 多 job 归属：递归时所有目录的结果会 flatten 到同一列表，
+                    # 每个结果必须自带 jobname/auxdir/outcome/fls，否则下游只能用
+                    # 第一个路径冒充，且子 job 的构建结局会丢失。
+                    _result.jobname = jobname_here
+                    _result.auxdir = str(d)
+                    _result.outcome = results.pipeline.outcome
+                    _result.fls_file = results.pipeline.fls_file
                 all_results.extend(results.tool_results)
         elif p.is_file():
             root = str(args.root_file) if getattr(args, "root_file", None) else None
             parsed = _parse_log_file(p, root_file=root)
-            all_results.append(ToolResultReport.from_parsed_log(parsed))
+            result = ToolResultReport.from_parsed_log(parsed)
+            result.jobname = p.stem
+            result.auxdir = str(p.parent)
+            all_results.append(result)
         else:
-            print(f"warning: {p} 不是文件也不是目录，跳过", file=sys.stderr)
+            all_results.missing.append(str(p))
+            print(
+                _msg("invalid_path", getattr(args, "lang", None), path=str(p)),
+                file=sys.stderr,
+            )
     return all_results
 
 
@@ -220,12 +446,16 @@ def _subparser_for(parser: Any, name: str | None) -> Any:
     return None
 
 
-def _report_from_results(results: Sequence[ToolResultReport], args: Any) -> ParsedPipelineReport:
+def _report_from_results(
+    results: Sequence[ToolResultReport],
+    args: Any,
+    outcome: str = "unknown",
+) -> ParsedPipelineReport:
     """把 CLI 收集到的报告结果折成完整 ``ParsedPipelineReport``。
 
     ``--write-report`` 的职责是给下一次 ``--baseline`` 提供输入，因此只需要
     ``tool_results`` 完整；引用跟踪等流水线专属字段在单文件模式下本来就没有，
-    这里保持默认空值，避免让 CLI 为了写报告再跑一遍 aux 扫描。
+    这里明确标记为未跟踪，避免让报告消费者误以为执行过 aux 扫描。
     """
     paths = [Path(p) for p in (getattr(args, "paths", []) or []) if p and p != "-"]
     first = paths[0] if paths else None
@@ -253,12 +483,43 @@ def _report_from_results(results: Sequence[ToolResultReport], args: Any) -> Pars
             bucket[entry.level] = bucket.get(entry.level, 0) + 1
             bucket["total"] += 1
 
+    parse_failures: list[ParseFailure] = []
+    log_file = ""
+    for tr in results:
+        if not log_file and tr.source_path and tr.source_path != "<stdin>":
+            candidate = Path(tr.source_path)
+            if candidate.is_file():
+                log_file = tr.source_path
+        if tr.parse_exception:
+            parse_failures.append(
+                ParseFailure(
+                    step=tr.tool_name,
+                    error_type=tr.parse_exception.get("type") or "Error",
+                    message=tr.parse_exception.get("message") or "",
+                    log_file=tr.source_path or "",
+                )
+            )
+    log_available = bool(log_file)
+    from ..core.engine import aggregate_build_outcome_detail
+
+    outcome_detail = aggregate_build_outcome_detail(results)
+
     return ParsedPipelineReport(
         pytexmk_version=__version__,
         jobname=jobname,
         root_file=root_file,
         auxdir=auxdir,
-        pipeline=PipelineMeta(total_steps=len(results), attempted_steps=len(results)),
+        pipeline=PipelineMeta(
+            total_steps=len(results),
+            attempted_steps=len(results),
+            outcome=outcome,  # type: ignore[arg-type]  # 由 aggregate_build_outcome 保证取值
+            log_available=log_available,
+            log_file=log_file,
+            diagnostics_complete=log_available and not parse_failures,
+            parse_failures=parse_failures,
+            outcome_detail=outcome_detail,
+            references_tracked=False,
+        ),
         severity_counts=severity_counts,
         tool_results=list(results),
         custom_fields={"source": "cli --write-report"},
@@ -345,15 +606,21 @@ def _aggregate_stats(results: list[ToolResultReport], group_by: str) -> dict[str
     return aggregate_stats(results, group_by=group_by)  # type: ignore[arg-type]
 
 
-def _entry_key(level: str, file: str | None, line: int | None, text: str) -> str:
-    """条目去重键：等级 + 文件 + 规范化文本。
+def _entry_key(
+    level: str, file: str | None, line: int | None, text: str, rule_id: str | None = None
+) -> tuple[str, ...]:
+    """条目去重键：规则键 + 旧文本键（任一命中即视为“已存在”）。
 
     刻意不包含 ``line``：正文只在前面插入几行时，同一个问题会换行号，
     但不应被 baseline 当成“新增告警”。行号仍保留在报告和展示中。
-    空白归一化避免日志折行差异造成误报。
+    文本键做空白归一化，避免日志折行差异造成误报；规则键让上游文案改写
+    （例如 “File ... not found” 换成新句式）不再被误判为新增。
     """
     normalized = " ".join((text or "").split())
-    return f"{level}|{file or ''}|{normalized}"
+    legacy = f"text|{level}|{file or ''}|{normalized}"
+    if rule_id:
+        return (f"rule|{level}|{file or ''}|{rule_id}", legacy)
+    return (legacy,)
 
 
 def _filter_against_baseline(results: list[ToolResultReport], baseline_path: Path) -> list[ToolResultReport]:
@@ -364,11 +631,15 @@ def _filter_against_baseline(results: list[ToolResultReport], baseline_path: Pat
     seen: set[str] = set()
     for tr in report.tool_results:
         for e in tr.entries:
-            seen.add(_entry_key(str(e.level), e.file, e.line, e.text))
+            seen.update(_entry_key(str(e.level), e.file, e.line, e.text, e.rule_id))
 
     filtered: list[ToolResultReport] = []
     for tr in results:
-        kept = [e for e in tr.entries if _entry_key(str(e.level), e.file, e.line, e.text) not in seen]
+        kept = [
+            e
+            for e in tr.entries
+            if not any(key in seen for key in _entry_key(str(e.level), e.file, e.line, e.text, e.rule_id))
+        ]
         stats = dict(tr.stats)
         recompute_stats(kept, stats)
         filtered.append(dataclasses.replace(tr, entries=kept, stats=stats))
@@ -392,10 +663,76 @@ def _explicit_flags(raw_argv: Sequence[str]) -> set[str]:
     return {token.split("=", 1)[0] for token in raw_argv if token.startswith("--")}
 
 
+def _budget_violations(
+    results: Sequence[Any],
+    *,
+    max_warnings: int | None,
+    max_rule_specs: Sequence[str],
+    max_non_error: int | None = None,
+    lang: str = "zh",
+) -> list[str]:
+    """按 ignore 之后的条目检查 CI 预算；返回超限说明（空表示通过）。"""
+    messages: list[str] = []
+    if max_warnings is not None:
+        if max_warnings < 0:
+            raise ValueError(_msg("budget_warnings_negative", lang))
+        warning_count = sum(len(result.warnings) for result in results)
+        if warning_count > max_warnings:
+            messages.append(_msg("budget_warnings", lang, count=str(warning_count), limit=str(max_warnings)))
+
+    if max_non_error is not None:
+        if max_non_error < 0:
+            raise ValueError(_msg("budget_non_error_negative", lang))
+        non_error_count = sum(
+            1 for result in results for entry in result.entries if getattr(entry, "level", "") != "error"
+        )
+        if non_error_count > max_non_error:
+            messages.append(
+                _msg(
+                    "budget_non_error",
+                    lang,
+                    count=str(non_error_count),
+                    limit=str(max_non_error),
+                )
+            )
+
+    counts: dict[str, int] = {}
+    for result in results:
+        for entry in result.entries:
+            rule = getattr(entry, "rule_id", None)
+            if not rule:
+                # 旧报告/手工构造的条目可能没有 rule_id；统一由 hints 的
+                # 结构化优先回退补齐，避免 --max-rule 静默漏检。
+                from ..hints import rule_id_for_entry_text
+
+                rule = rule_id_for_entry_text(
+                    getattr(entry, "text", "") or "",
+                    getattr(entry, "error_pos_text", "") or "",
+                    getattr(entry, "tool_name", "") or "",
+                )
+            if rule:
+                counts[rule] = counts.get(rule, 0) + 1
+
+    for spec in max_rule_specs:
+        rule, sep, raw_limit = str(spec).partition("=")
+        if not sep or not rule:
+            raise ValueError(_msg("budget_spec", lang, spec=repr(str(spec))))
+        try:
+            limit = int(raw_limit)
+        except ValueError as exc:
+            raise ValueError(_msg("budget_limit_int", lang, rule=rule)) from exc
+        if limit < 0:
+            raise ValueError(_msg("budget_limit_negative", lang, rule=rule))
+        actual = counts.get(rule, 0)
+        if actual > limit:
+            messages.append(_msg("budget_rule", lang, rule=rule, count=str(actual), limit=str(limit)))
+    return messages
+
+
 def _apply_project_config(args: Any, config: Any, raw_argv: Sequence[str]) -> None:
     """按「CLI 显式 > 配置 > argparse 默认」回填配置项。"""
     explicit = _explicit_flags(raw_argv)
-    for attribute in ("lang", "width", "severity", "fail_on", "baseline"):
+    for attribute in ("lang", "width", "severity", "fail_on", "baseline", "max_warnings", "max_non_error"):
         value = getattr(config, attribute)
         if value is None:
             continue
@@ -403,6 +740,8 @@ def _apply_project_config(args: Any, config: Any, raw_argv: Sequence[str]) -> No
         if flag in explicit:
             continue
         setattr(args, attribute, value)
+    if config.max_rule and "--max-rule" not in explicit:
+        args.max_rule = [f"{rule}={limit}" for rule, limit in config.max_rule]
     args.ignore_rules = getattr(config, "ignore", ())
 
 
@@ -463,6 +802,11 @@ def main(argv: list[str] | None = None) -> int:
     _apply_project_config(args, project_config, raw_argv)
 
     lang = getattr(args, "lang", None) or _default_lang()
+    if getattr(args, "subcmd", None) == "diff":
+        from .diff_cli import run_diff
+
+        return run_diff(args, lang)
+
     from ..display import set_summary_language
 
     set_summary_language(lang)
@@ -477,6 +821,9 @@ def main(argv: list[str] | None = None) -> int:
     max_entries = getattr(args, "max_entries", None)
     if max_entries is None:
         max_entries = 10
+    top_boxes = getattr(args, "top_boxes", None)
+    if top_boxes is None:
+        top_boxes = 5
     show_hints = not getattr(args, "no_hints", False)
     min_level = _SEVERITY_LEVEL.get(severity, LogLevel.WARNING)
     # --severity info/all 已经让过滤层保留提示级；展示层必须同步打开，
@@ -521,6 +868,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         results = _collect_from_paths(paths, args)
+        missing_inputs: list[str] = list(getattr(results, "missing", []))
         # 显式 stdin（``-``）为空时不能再回退扫描 cwd：否则会把“空管道”
         # 静默变成“解析当前目录”，甚至用 cwd 的错误覆盖 stdin 的退出码。
         if not results and "-" not in paths:
@@ -528,11 +876,22 @@ def main(argv: list[str] | None = None) -> int:
             if _find_tex_in_dir(cwd):
                 results = _collect_from_paths([str(cwd)], args)
 
+        # 构建结局与“过滤前条目数”必须在 baseline/severity/ignore 之前取：
+        # 它们是构建事实，不应随展示过滤而变化。
+        from ..core.engine import aggregate_build_outcome, aggregate_build_outcome_detail
+
+        build_outcome = aggregate_build_outcome(results)
+        collected_entries = sum(len(r.entries) for r in results)
+        fls_missing_inputs, fls_missing_outputs = _collect_fls_missing(results)
+
         write_report_path = getattr(args, "write_report", None)
         if write_report_path is not None:
             from ..core.report import _write_report_impl
 
-            written, write_error = _write_report_impl(_report_from_results(results, args), write_report_path)
+            written, write_error = _write_report_impl(
+                _report_from_results(results, args, build_outcome),
+                write_report_path,
+            )
             if written is None:
                 print(_msg("report_write_failed", lang, msg=write_error or "unknown error"), file=sys.stderr)
                 return 2
@@ -546,7 +905,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             try:
                 results = _filter_against_baseline(results, Path(baseline))
-            except ValueError as exc:
+            except (ValueError, TypeError) as exc:
+                # TypeError 来自顶层不是 JSON object（数组/标量）；与格式错误一样
+                # 走可读用法错误，不冒到顶层通用处理器打印堆栈。
                 logger.debug("baseline 不可用: %s", exc)
                 print(_msg("baseline_invalid", lang, path=str(baseline)), file=sys.stderr)
                 return 2
@@ -564,6 +925,9 @@ def main(argv: list[str] | None = None) -> int:
             )
         if getattr(args, "show_ignored", False):
             _print_ignored(ignore_counts, lang)
+
+        # 预算口径：ignore 之后、severity 之前，与“构建事实”保持独立。
+        budget_results = results
 
         def _has_errors() -> bool:
             return any(r.errors for r in results)
@@ -588,6 +952,7 @@ def main(argv: list[str] | None = None) -> int:
             entries_info, _ = _flatten_entries(filtered_for_output, "all")
 
         output_text = ""
+        printed_color = False
         if fmt == "json":
             from ..exporters.json_exporter import to_json
 
@@ -601,15 +966,27 @@ def main(argv: list[str] | None = None) -> int:
             from ..exporters.sarif_exporter import to_sarif
 
             output_text = _json.dumps(
-                to_sarif(filtered_for_output, language=lang, include_hints=show_hints),
+                to_sarif(
+                    filtered_for_output,
+                    language=lang,
+                    include_hints=show_hints,
+                    rule_id_style=getattr(args, "sarif_rule_style", "rule") or "rule",
+                ),
                 ensure_ascii=False,
                 indent=2,
             )
             _warn_parse_failures(parse_failures, lang)
         else:
             from ..display import CATEGORY_LABEL, print_report_summary
+            from ..display.formatter import (
+                COLOR_DIM,
+                COLOR_ERROR,
+                COLOR_INFO,
+                COLOR_WARNING,
+                display_width,
+                resolve_summary_width,
+            )
             from ..display.formatter import _t as _summary_t
-            from ..display.formatter import display_width, resolve_summary_width
 
             lines: list[str] = []
             layout_width = resolve_summary_width(getattr(args, "width", None))
@@ -624,42 +1001,67 @@ def main(argv: list[str] | None = None) -> int:
                 n_hints = sum(v for k, v in level_stats.items() if k not in ("error", "warning"))
                 total_entries = sum(level_stats.values())
 
-                def _append_segments(prefix: str, segments: list[str]) -> None:
+                header_lines: list[tuple[str, str]] = []
+
+                def _append_segments(
+                    prefix_plain: str,
+                    prefix_markup: str,
+                    segments: list[tuple[str, str]],
+                ) -> None:
                     """统计行以「段」为最小单位折行，避免把 ``3 个警告`` 拆开。
 
-                    续行缩进与首行正文起始列对齐；段之间用 `` · `` 连接。
+                    同时维护 plain 与 rich markup 两条线；续行缩进与首行正文
+                    起始列对齐，段之间用 `` · `` 连接。
                     """
-                    continuation = " " * display_width(prefix)
-                    line = prefix + segments[0]
-                    for segment in segments[1:]:
-                        candidate = f"{line} · {segment}"
+                    continuation = " " * display_width(prefix_plain)
+                    line_plain = prefix_plain + segments[0][0]
+                    line_markup = prefix_markup + segments[0][1]
+                    for seg_plain, seg_markup in segments[1:]:
+                        candidate = f"{line_plain} · {seg_plain}"
                         if display_width(candidate) <= layout_width:
-                            line = candidate
+                            line_plain = candidate
+                            line_markup += f"[{COLOR_DIM}] · [/]{seg_markup}"
                         else:
-                            lines.append(line)
-                            line = continuation + segment
-                    lines.append(line)
+                            header_lines.append((line_markup, line_plain))
+                            line_plain = continuation + seg_plain
+                            line_markup = continuation + seg_markup
+                    header_lines.append((line_markup, line_plain))
 
+                n_entries_text = _msg("n_entries", lang, n=total_entries)
+                n_errors_text = _msg("n_errors", lang, n=n_errors)
+                n_warnings_text = _msg("n_warnings", lang, n=n_warnings)
                 header_segments = [
-                    _msg("n_entries", lang, n=total_entries),
-                    _msg("n_errors", lang, n=n_errors),
-                    _msg("n_warnings", lang, n=n_warnings),
+                    (n_entries_text, n_entries_text),
+                    (n_errors_text, f"[{COLOR_ERROR}]{n_errors_text}[/]"),
+                    (n_warnings_text, f"[{COLOR_WARNING}]{n_warnings_text}[/]"),
                 ]
                 if n_hints:
-                    header_segments.append(_msg("n_hints", lang, n=n_hints))
-                _append_segments(f"{_msg('summary_title', lang)} · ", header_segments)
+                    n_hints_text = _msg("n_hints", lang, n=n_hints)
+                    header_segments.append((n_hints_text, f"[{COLOR_INFO}]{n_hints_text}[/]"))
+                summary_title = _msg("summary_title", lang)
+                _append_segments(
+                    f"{summary_title} · ",
+                    f"[bold]{summary_title}[/][{COLOR_DIM}] · [/]",
+                    header_segments,
+                )
 
                 if stats_c:
+                    cat_segments: list[tuple[str, str]] = []
+                    for key, value in stats_c.items():
+                        label = _summary_t(CATEGORY_LABEL.get(key, key))
+                        cat_segments.append((f"{label} {value}", f"[bold]{label}[/] {value}"))
                     _append_segments(
-                        f"  {_msg('by_category', lang)}{_msg('colon', lang)}",
-                        [f"{_summary_t(CATEGORY_LABEL.get(k, k))} {v}" for k, v in stats_c.items()],
+                        f"    {_msg('by_category', lang)}{_msg('colon', lang)}",
+                        f"    [{COLOR_DIM}]{_msg('by_category', lang)}{_msg('colon', lang)}[/]",
+                        cat_segments,
                     )
                 if stats_p:
+                    parser_segments = [(f"{key} {value}", f"[bold]{key}[/] {value}") for key, value in stats_p.items()]
                     _append_segments(
-                        f"  {_msg('by_parser', lang)}{_msg('colon', lang)}",
-                        [f"{k} {v}" for k, v in stats_p.items()],
+                        f"    {_msg('by_parser', lang)}{_msg('colon', lang)}",
+                        f"    [{COLOR_DIM}]{_msg('by_parser', lang)}{_msg('colon', lang)}[/]",
+                        parser_segments,
                     )
-                parsed_logs_list = filtered_for_output
                 hint_jobname = getattr(args, "jobname", None)
                 if not hint_jobname:
                     # 单文件/目录输入通常没有显式 --jobname；从 source_path 的
@@ -669,39 +1071,128 @@ def main(argv: list[str] | None = None) -> int:
                             hint_jobname = Path(_result.source_path).stem
                             break
                 hint_root_file = str(args.root_file) if getattr(args, "root_file", None) else None
-                with _w.catch_warnings():
-                    _w.simplefilter("ignore", DeprecationWarning)
+                summary_kwargs: dict[str, Any] = {
+                    "use_logger": False,
+                    "non_quiet": min_level != LogLevel.ERROR,
+                    "show_info": show_info,
+                    "max_entries": max_entries or None,
+                    "top_boxes": max(0, top_boxes),
+                    "min_box_pt": max(0.0, float(getattr(args, "min_box_pt", 0.0) or 0.0)),
+                    "show_context": bool(getattr(args, "context", False)),
+                    "show_hints": show_hints,
+                    "language": lang,
+                    "jobname": hint_jobname,
+                    "root_file": hint_root_file,
+                    "width": layout_width,
+                }
+                color_mode = (getattr(args, "color", "auto") or "auto").lower()
+                job_sections = _job_sections(filtered_for_output, lang)
+                if _should_use_color(color_mode, fmt, getattr(args, "output", None)):
+                    printed_color = _print_colored_summary(
+                        header_lines,
+                        filtered_for_output,
+                        summary_kwargs,
+                        layout_width,
+                        force=color_mode == "always" or os.environ.get("FORCE_COLOR") not in (None, "", "0"),
+                        job_sections=job_sections or None,
+                    )
+                if not printed_color:
                     # stream=StringIO：禁止 print_summary 直接写 stdout，否则它自己
                     # 打印一遍、我们再把返回值拼进 output_text，等于同条警告两遍。
-                    summary_str = print_report_summary(
-                        parsed_logs_list,
-                        use_logger=False,
-                        non_quiet=min_level != LogLevel.ERROR,
-                        show_info=show_info,
-                        max_entries=max_entries or None,
-                        show_hints=show_hints,
-                        language=lang,
-                        jobname=hint_jobname,
-                        root_file=hint_root_file,
-                        stream=io.StringIO(),
-                        width=layout_width,
-                    )
-                lines.append(summary_str.rstrip())
+                    lines.append("\n".join(plain for _, plain in header_lines))
+                    if job_sections:
+                        last_section = len(job_sections) - 1
+                        for index, (_markup, header_plain, reports) in enumerate(job_sections):
+                            section_kwargs = {**summary_kwargs, "show_footer": index == last_section}
+                            if reports:
+                                section_kwargs["jobname"] = getattr(reports[0], "jobname", "") or section_kwargs.get(
+                                    "jobname"
+                                )
+                            with _w.catch_warnings():
+                                _w.simplefilter("ignore", DeprecationWarning)
+                                section_str = print_report_summary(
+                                    reports,
+                                    stream=io.StringIO(),
+                                    **section_kwargs,
+                                )
+                            lines.append("")
+                            lines.append(header_plain)
+                            lines.append(section_str.rstrip())
+                    else:
+                        with _w.catch_warnings():
+                            _w.simplefilter("ignore", DeprecationWarning)
+                            summary_str = print_report_summary(
+                                filtered_for_output,
+                                stream=io.StringIO(),
+                                **summary_kwargs,
+                            )
+                        lines.append("")
+                        lines.append(summary_str.rstrip())
+
+            tail_lines: list[str] = []
             if parse_failures:
-                lines.append(_msg("parse_failures_header", lang))
-                lines.extend(
+                tail_lines.append(_msg("parse_failures_header", lang))
+                tail_lines.extend(
                     f"{tool}: {exc.get('type') or 'Error'}: {exc.get('message') or ''}" for tool, exc in parse_failures
                 )
                 if not has_displayable_entries:
-                    lines.append(_msg("parse_failures_only", lang))
+                    tail_lines.append(_msg("parse_failures_only", lang))
             elif not filtered_for_output:
-                lines.append(_msg("no_new_entries" if results else "no_results", lang))
-            output_text = "\n".join(lines)
+                if not results:
+                    tail_lines.append(_msg("no_results", lang))
+                elif collected_entries:
+                    # 确有条目被 --baseline/--severity 过滤掉，才提这两个开关。
+                    tail_lines.append(_msg("no_new_entries", lang))
+                else:
+                    # 日志本身干净：不能再提示“被 baseline 过滤”，那会误导成配置问题。
+                    tail_lines.append(_msg("clean", lang))
+            outcome_detail = _outcome_label(build_outcome, lang)
+            if outcome_detail:
+                evidence = aggregate_build_outcome_detail(results)
+                if evidence:
+                    outcome_detail = (
+                        f"{outcome_detail}；{evidence}" if lang != "en" else f"{outcome_detail}; {evidence}"
+                    )
+                tail_lines.append(_msg("build_outcome", lang, detail=outcome_detail))
+            if fls_missing_inputs or fls_missing_outputs:
+                fls_names = sorted(
+                    {Path(result.fls_file).name for result in results if getattr(result, "fls_file", "")}
+                )
+                tail_lines.append(
+                    _msg(
+                        "fls_missing",
+                        lang,
+                        inputs=str(len(fls_missing_inputs)),
+                        outputs=str(len(fls_missing_outputs)),
+                        fls=", ".join(fls_names),
+                    )
+                )
+            if missing_inputs:
+                tail_lines.append(
+                    _msg(
+                        "missing_input_summary",
+                        lang,
+                        n=str(len(missing_inputs)),
+                        paths=", ".join(missing_inputs),
+                    )
+                )
+
+            if printed_color:
+                # 彩色路径已经直接打印 header + summary；解析失败等尾巴仍是
+                # 纯文本，单独写出，避免 rich 把 [E] 之类当成 markup。
+                if tail_lines:
+                    sys.stdout.write("\n".join(tail_lines))
+                    if not tail_lines[-1].endswith("\n"):
+                        sys.stdout.write("\n")
+                output_text = "\n".join(tail_lines)
+            else:
+                lines.extend(tail_lines)
+                output_text = "\n".join(lines)
 
         if getattr(args, "output", None) is not None:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(output_text, encoding="utf-8")
-        else:
+        elif not printed_color:
             sys.stdout.write(output_text)
             if not output_text.endswith("\n"):
                 sys.stdout.write("\n")
@@ -712,7 +1203,28 @@ def main(argv: list[str] | None = None) -> int:
         if args.subcmd == "check":
             # 解析器崩溃默认只影响输出、不影响退出码（0.6.4 契约）；
             # CI 需要把“解析失败”也当失败时显式打开 --fail-on-parse-error。
+            if getattr(args, "fail_on_missing_input", False) and missing_inputs:
+                return 1
+            if getattr(args, "fail_on_fls_missing", False) and (fls_missing_inputs or fls_missing_outputs):
+                return 1
             if getattr(args, "fail_on_parse_error", False) and any(r.parse_exception for r in results):
+                return 1
+            if getattr(args, "fail_on_no_output", False) and build_outcome in {"fatal", "truncated", "no_output"}:
+                return 1
+            try:
+                budget_messages = _budget_violations(
+                    budget_results,
+                    max_warnings=getattr(args, "max_warnings", None),
+                    max_rule_specs=getattr(args, "max_rule", ()) or (),
+                    max_non_error=getattr(args, "max_non_error", None),
+                    lang=lang,
+                )
+            except ValueError as exc:
+                print(_msg("invalid_argument", lang, msg=str(exc)), file=sys.stderr)
+                return 2
+            if budget_messages:
+                for message in budget_messages:
+                    print(message, file=sys.stderr)
                 return 1
             fail_on = getattr(args, "fail_on", "error")
             if fail_on == "warning":

@@ -42,7 +42,7 @@ def _parser_for_engine(engine: str) -> type[BaseLogParser]:
     if spec is None:
         available = ", ".join(_registry().all_step_names())
         raise ValueError(f"未知引擎 {engine!r}；可选：{available}")
-    return spec.parser_cls
+    return spec.resolve_parser_cls()
 
 
 def _guess_parser_from_path(path: Path) -> type[BaseLogParser]:
@@ -79,7 +79,7 @@ def _guess_parser_from_path(path: Path) -> type[BaseLogParser]:
             key=lambda s: _IMPORTANCE_RANK.get(s.importance, 3),
         )
         if specs:
-            return specs[0].parser_cls
+            return specs[0].resolve_parser_cls()
 
     return _parser_for_engine("pdflatex")
 

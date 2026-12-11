@@ -72,7 +72,7 @@ def test_csv_formula_cells_are_escaped() -> None:
     assert rows[1][5].endswith(")")  # 只加前缀，不丢失原文本
 
 
-def test_run_pipeline_records_report_write_error(tmp_path: Path) -> None:
+def test_run_pipeline_records_report_write_result(tmp_path: Path) -> None:
     blocked = _write(tmp_path / "blocked", "not a directory\n")
 
     report = run_pipeline(
@@ -86,7 +86,7 @@ def test_run_pipeline_records_report_write_error(tmp_path: Path) -> None:
     )
 
     assert "_report_path" not in report.custom_fields
-    error = report.custom_fields["_report_write_error"]
+    error = report.report_write.error or ""
     assert error.startswith("FileExistsError:")
     assert not (blocked / "report.json").exists()
 

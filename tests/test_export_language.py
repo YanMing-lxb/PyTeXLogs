@@ -48,7 +48,7 @@ def _json_hint(report, **kwargs):
 def test_csv_hint_default_is_chinese(citation_report) -> None:
     """不传 language：CSV ``hint`` 列仍是中文（默认行为不变）。"""
     rows = list(csv.reader(io.StringIO(to_csv(citation_report))))
-    assert rows[0] == ["file", "line", "level", "category", "tool", "text", "hint", "source_path"]
+    assert rows[0] == ["file", "line", "level", "category", "tool", "text", "hint", "source_path", "rule_id"]
     hint_cell = next(row[6] for row in rows[1:] if row[6])
     assert _CJK.search(hint_cell), "默认 CSV hint 应为中文"
 
@@ -56,7 +56,7 @@ def test_csv_hint_default_is_chinese(citation_report) -> None:
 def test_csv_hint_language_en(citation_report) -> None:
     """``language="en"``：CSV ``hint`` 列是英文；表头与其他列不变。"""
     rows = list(csv.reader(io.StringIO(to_csv(citation_report, language="en"))))
-    assert rows[0] == ["file", "line", "level", "category", "tool", "text", "hint", "source_path"]
+    assert rows[0] == ["file", "line", "level", "category", "tool", "text", "hint", "source_path", "rule_id"]
     hint_cell = next(row[6] for row in rows[1:] if row[6])
     assert not _CJK.search(hint_cell), f"en 下 CSV hint 不应含中文：{hint_cell!r}"
 

@@ -28,8 +28,11 @@
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from .core.rule_ids import structural_rule_id
 
 __all__ = [
     "RULE_IDS",
@@ -38,6 +41,7 @@ __all__ = [
     "detect_missing_package",
     "hint_for_entry",
     "hint_for_text",
+    "rule_id_for_entry_text",
 ]
 
 
@@ -2015,6 +2019,32 @@ def _hint_for_text_raw(text: str, tool_name: str = "") -> Hint | None:
     return None
 
 
+@lru_cache(maxsize=8192)
+def _rule_id_cached(text: str, error_pos_text: str, tool_name: str) -> str | None:
+    """``rule_id_for_entry_text`` 的缓存实现：条目文本通常高度重复，LRU 很有效。"""
+    composed = text
+    if error_pos_text and error_pos_text not in text:
+        composed = f"{text}\n{error_pos_text}"
+    hint = _hint_for_text_raw(composed, tool_name=tool_name)
+    return hint.rule_id if hint is not None else None
+
+
+def rule_id_for_entry_text(
+    text: str,
+    error_pos_text: str = "",
+    tool_name: str = "",
+) -> str | None:
+    """把一条已解析文本映射成稳定规则 ID；无匹配返回 ``None``。
+
+    结构化识别优先（盒子、缺字形、未定义引用等），其余文本再走 hints 规则表。
+    这样缓存命中或手工构造的条目不会从具体规则退化成泛化 ``log_hint``。
+    """
+    structural = structural_rule_id((text or "").strip())
+    if structural is not None:
+        return structural
+    return _rule_id_cached(text or "", error_pos_text or "", tool_name or "")
+
+
 def _rule_id_for_text(
     text: str,
     target_ids: frozenset[str] | set[str],
@@ -2106,6 +2136,48 @@ def _apply_context(
     )
 
 
+def _hint_for_rule_id(rule_id: str, text: str, tool_name: str = "") -> Hint | None:
+    """按已知 ``rule_id`` 只匹配目标规则；未命中时返回 None 交给文本回退。
+
+    解析器会给出 ``overfull_hbox`` / ``undefined_reference`` 这类结构化 ID，
+    它们不一定在 hints 规则表里（规则表只负责文案匹配）。这种情况下沿用
+    文本匹配得到的说明，但把 ``rule_id`` 固定回解析器的结构化 ID，避免
+    JSON/SARIF 退化成通用的 ``log_hint``。
+    """
+    if not rule_id:
+        return None
+    index = _RULE_INDEX.get(rule_id)
+    if index is None:
+        hint = _hint_for_text_raw(text, tool_name=tool_name)
+        return replace(hint, rule_id=rule_id) if hint is not None else None
+    normalized = _prepare_hint_text(text)
+    if normalized is None:
+        return None
+    for rule, context in _iter_rule_matches(normalized, tool_name, stop_index=index):
+        if rule.rule_id != rule_id:
+            continue
+        hint = _build_rule_hint(rule, context, tool_name.lower())
+        if hint is not None:
+            return replace(hint, rule_id=rule.rule_id)
+    return None
+
+
+def _localize_hint(hint: Hint, language: str | None) -> Hint:
+    """按语言偏好返回 Hint；英文缺失时保留中文原文，不产生空字段。"""
+    if language and language.lower() == "en" and hint.text_en:
+        return Hint(
+            text=hint.text_en,
+            commands=hint.commands_en or hint.commands,
+            kind=hint.kind,
+            text_en=hint.text_en,
+            commands_en=hint.commands_en,
+            rule_id=hint.rule_id,
+            brief=hint.brief_en,
+            brief_en=hint.brief_en,
+        )
+    return hint
+
+
 def hint_for_text(
     text: str,
     *,
@@ -2127,18 +2199,7 @@ def hint_for_text(
     if hint is None:
         return None
     hint = _apply_context(hint, jobname=jobname, root_file=root_file, tool_name=tool_name)
-    if language and language.lower() == "en" and hint.text_en:
-        return Hint(
-            text=hint.text_en,
-            commands=hint.commands_en or hint.commands,
-            kind=hint.kind,
-            text_en=hint.text_en,
-            commands_en=hint.commands_en,
-            rule_id=hint.rule_id,
-            brief=hint.brief_en,
-            brief_en=hint.brief_en,
-        )
-    return hint
+    return _localize_hint(hint, language)
 
 
 def hint_for_entry(
@@ -2171,6 +2232,17 @@ def hint_for_entry(
         context_root = None
     else:
         context_root = entry_file or None
+    rule_id = getattr(entry, "rule_id", None) or ""
+    if rule_id:
+        hint = _hint_for_rule_id(rule_id, text, tool_name or "")
+        if hint is not None:
+            hint = _apply_context(
+                hint,
+                jobname=jobname,
+                root_file=context_root,
+                tool_name=tool_name,
+            )
+            return _localize_hint(hint, language)
     return hint_for_text(
         text,
         jobname=jobname,

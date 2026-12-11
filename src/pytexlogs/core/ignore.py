@@ -65,6 +65,11 @@ def _rule_id(
     language: str,
     target_ids: frozenset[str],
 ) -> str | None:
+    # 解析器已给出稳定 ID 且正是配置关心的规则：直接用，省掉整张 hints 规则表。
+    if entry.rule_id and entry.rule_id in target_ids:
+        return entry.rule_id
+    # 否则回退到 hints：旧配置里的 ``rule = "log_hint"`` 仍能命中
+    # ``overfull_hbox`` 这类新增的结构化条目。
     return _rule_id_cached(
         entry.text or "",
         entry.error_pos_text or "",

@@ -17,6 +17,17 @@ def _isolated_parse_cache() -> None:
     os.environ["PYTEXLOGS_CACHE_MIN_KB"] = "0"
 
 
+@pytest.fixture(autouse=True)
+def _isolate_color_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """颜色环境变量会改变 CLI/argparse 输出，测试默认必须隔离宿主终端。
+
+    需要验证 ``FORCE_COLOR`` / ``NO_COLOR`` 的测试，在用例内部显式设置即可；
+    这个 fixture 只负责给其余测试一个确定性的 plain 起点。
+    """
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+
 class _BlockPyTeXMKFinder:
     def find_spec(self, fullname, path=None, target=None):
         if fullname == "pytexmk" or fullname.startswith("pytexmk."):

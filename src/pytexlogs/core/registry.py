@@ -11,19 +11,93 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from ..parsers.asymptote import AsymptoteParser
-from ..parsers.biber import BiberParser
-from ..parsers.bibtex import BibtexParser
-from ..parsers.glossaries import GlossariesParser
-from ..parsers.latex import LatexLogParser
-from ..parsers.makeindex import MakeindexParser
-from ..parsers.minted import MintedParser
-from ..parsers.nomencl import NomenclParser
-from ..parsers.pythontex import PythontexParser
-from ..parsers.xindy import XindyParser
 from .models import BaseLogParser
 
 logger = logging.getLogger(__name__)
+
+
+def _load_latex() -> type[BaseLogParser]:
+    from ..parsers.latex import LatexLogParser as Parser
+
+    return Parser
+
+
+def _load_bibtex() -> type[BaseLogParser]:
+    from ..parsers.bibtex import BibtexParser as Parser
+
+    return Parser
+
+
+def _load_biber() -> type[BaseLogParser]:
+    from ..parsers.biber import BiberParser as Parser
+
+    return Parser
+
+
+def _load_makeindex() -> type[BaseLogParser]:
+    from ..parsers.makeindex import MakeindexParser as Parser
+
+    return Parser
+
+
+def _load_xindy() -> type[BaseLogParser]:
+    from ..parsers.xindy import XindyParser as Parser
+
+    return Parser
+
+
+def _load_glossaries() -> type[BaseLogParser]:
+    from ..parsers.glossaries import GlossariesParser as Parser
+
+    return Parser
+
+
+def _load_nomencl() -> type[BaseLogParser]:
+    from ..parsers.nomencl import NomenclParser as Parser
+
+    return Parser
+
+
+def _load_pythontex() -> type[BaseLogParser]:
+    from ..parsers.pythontex import PythontexParser as Parser
+
+    return Parser
+
+
+def _load_asymptote() -> type[BaseLogParser]:
+    from ..parsers.asymptote import AsymptoteParser as Parser
+
+    return Parser
+
+
+def _load_minted() -> type[BaseLogParser]:
+    from ..parsers.minted import MintedParser as Parser
+
+    return Parser
+
+
+#: 惰性 loader 在不提前导入 parser 的前提下，携带目标类名供告警/日志展示。
+_LOADER_PARSER_NAMES: dict[Callable[[], type[BaseLogParser]], str] = {
+    _load_latex: "LatexLogParser",
+    _load_bibtex: "BibtexParser",
+    _load_biber: "BiberParser",
+    _load_makeindex: "MakeindexParser",
+    _load_xindy: "XindyParser",
+    _load_glossaries: "GlossariesParser",
+    _load_nomencl: "NomenclParser",
+    _load_pythontex: "PythontexParser",
+    _load_asymptote: "AsymptoteParser",
+    _load_minted: "MintedParser",
+}
+
+
+def _parser_label(spec: LogParserSpec) -> str:
+    """日志/警告用的 parser 名称；不为了取名提前导入 lazy parser。"""
+    if spec._parser_cls is not None:
+        return spec._parser_cls.__name__
+    if spec._parser_loader is not None:
+        return _LOADER_PARSER_NAMES.get(spec._parser_loader, getattr(spec._parser_loader, "__name__", "<lazy>"))
+    return "<unset>"
 
 
 def _discover_first(
@@ -62,14 +136,51 @@ def _discover_biber(jobname: str, auxdir: str | Path) -> Path | None:
     return None
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, init=False)
 class LogParserSpec:
     step_names: list[str]
     log_suffixes: list[str]
     category: str
     importance: Literal["high", "medium", "low"]
-    parser_cls: type[BaseLogParser]
-    discover_hook: Callable[[str, Path], Path | None] | None = None
+    _parser_cls: type[BaseLogParser] | None
+    discover_hook: Callable[[str, Path], Path | None] | None
+    _parser_loader: Callable[[], type[BaseLogParser]] | None
+
+    def __init__(
+        self,
+        step_names: list[str],
+        log_suffixes: list[str],
+        category: str,
+        importance: Literal["high", "medium", "low"],
+        parser_cls: type[BaseLogParser] | None = None,
+        discover_hook: Callable[[str, Path], Path | None] | None = None,
+        parser_loader: Callable[[], type[BaseLogParser]] | None = None,
+    ) -> None:
+        self.step_names = step_names
+        self.log_suffixes = log_suffixes
+        self.category = category
+        self.importance = importance
+        self._parser_cls = parser_cls
+        self.discover_hook = discover_hook
+        self._parser_loader = parser_loader
+
+    @property
+    def parser_cls(self) -> type[BaseLogParser]:
+        """兼容旧代码的 ``spec.parser_cls``；首次访问时才导入 parser。"""
+        return self.resolve_parser_cls()
+
+    @parser_cls.setter
+    def parser_cls(self, value: type[BaseLogParser]) -> None:
+        self._parser_cls = value
+
+    def resolve_parser_cls(self) -> type[BaseLogParser]:
+        """按需导入并缓存 parser 类；自定义 parser 仍可直接传 ``parser_cls``。"""
+        if self._parser_cls is not None:
+            return self._parser_cls
+        if self._parser_loader is None:
+            raise TypeError(f"step {self.step_names!r} 未提供 parser_cls 或 parser_loader")
+        self._parser_cls = self._parser_loader()
+        return self._parser_cls
 
     def default_discover(self, jobname: str, auxdir: str | Path) -> Path | None:
         aux = Path(auxdir)
@@ -150,7 +261,7 @@ class LogParserRegistry:
                 log_suffixes=[".log"],
                 category="compile",
                 importance="high",
-                parser_cls=LatexLogParser,
+                parser_loader=_load_latex,
             ),
             LogParserSpec(
                 step_names=["bibtex"],
@@ -159,7 +270,7 @@ class LogParserRegistry:
                 log_suffixes=[".blg"],
                 category="bibliography",
                 importance="high",
-                parser_cls=BibtexParser,
+                parser_loader=_load_bibtex,
             ),
             LogParserSpec(
                 step_names=["biber"],
@@ -168,7 +279,7 @@ class LogParserRegistry:
                 log_suffixes=[".blg"],
                 category="bibliography",
                 importance="high",
-                parser_cls=BiberParser,
+                parser_loader=_load_biber,
                 discover_hook=_discover_biber,
             ),
             LogParserSpec(
@@ -176,42 +287,42 @@ class LogParserRegistry:
                 log_suffixes=[".ilg"],
                 category="index",
                 importance="medium",
-                parser_cls=MakeindexParser,
+                parser_loader=_load_makeindex,
             ),
             LogParserSpec(
                 step_names=["xindy", "texindy"],
                 log_suffixes=[".glg", ".alg", ".slg", ".ilg", ".xlg"],
                 category="index",
                 importance="medium",
-                parser_cls=XindyParser,
+                parser_loader=_load_xindy,
             ),
             LogParserSpec(
                 step_names=["makeglossaries", "glossaries"],
                 log_suffixes=[".glg", ".alg", ".slg"],
                 category="glossary",
                 importance="medium",
-                parser_cls=GlossariesParser,
+                parser_loader=_load_glossaries,
             ),
             LogParserSpec(
                 step_names=["nomencl"],
                 log_suffixes=[".nlg"],
                 category="glossary",
                 importance="low",
-                parser_cls=NomenclParser,
+                parser_loader=_load_nomencl,
             ),
             LogParserSpec(
                 step_names=["pythontex"],
                 log_suffixes=[".pytxcode"],
                 category="code",
                 importance="high",
-                parser_cls=PythontexParser,
+                parser_loader=_load_pythontex,
             ),
             LogParserSpec(
                 step_names=["asy", "asymptote"],
                 log_suffixes=[".asy"],
                 category="graphics",
                 importance="medium",
-                parser_cls=AsymptoteParser,
+                parser_loader=_load_asymptote,
                 discover_hook=partial(_discover_first, suffix=".asy"),
             ),
             LogParserSpec(
@@ -219,7 +330,7 @@ class LogParserRegistry:
                 log_suffixes=[".pygmented"],
                 category="code",
                 importance="medium",
-                parser_cls=MintedParser,
+                parser_loader=_load_minted,
                 discover_hook=partial(_discover_first, suffix=".pygmented"),
             ),
         ]
@@ -233,8 +344,8 @@ class LogParserRegistry:
                 logger.warning(
                     "步骤 %r 已注册到 %s，将被 %s 覆盖",
                     step_name,
-                    existing.parser_cls.__name__,
-                    spec.parser_cls.__name__,
+                    _parser_label(existing),
+                    _parser_label(spec),
                 )
             self._step_to_spec[step_name] = spec
         for suffix in spec.log_suffixes:
@@ -275,9 +386,11 @@ class LogParserRegistry:
         return tuple(self._step_to_spec)
 
     def find_spec_by_parser_cls(self, parser_cls: type[BaseLogParser]) -> LogParserSpec | None:
-        """根据解析器类查找对应的 spec。"""
+        """根据解析器类查找对应的 spec（必要时按需导入 lazy parser）。"""
         for spec in self._step_to_spec.values():
-            if spec.parser_cls is parser_cls:
+            if spec._parser_cls is parser_cls:
+                return spec
+            if spec._parser_cls is None and spec.resolve_parser_cls() is parser_cls:
                 return spec
         return None
 

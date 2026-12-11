@@ -116,6 +116,7 @@ def test_reference_total_and_top_cited_spacing() -> None:
     )
     assert "Total 12, Unchanged 8" in en
     assert "12 ,Unchanged" not in en
+    assert "Next step: " in en
     top_lines = [line for line in en.splitlines() if line.lstrip().startswith("(1)")]
     assert top_lines
     assert all(display_width(line) <= 48 for line in en.splitlines())
@@ -135,8 +136,51 @@ def test_hint_and_command_hanging_indent() -> None:
 
     assert lines[hint_index].startswith("        ↳ ")
     assert lines[hint_index + 1].startswith("          ")
-    assert lines[command_index].startswith("          $ biber main")
+    assert lines[command_index].startswith("        $ biber main")
     assert all(display_width(line) <= 60 for line in lines)
+
+
+def test_footer_is_independent_block_after_rule() -> None:
+    """页脚不再伪装成最后一条 hint：空行 + 分隔线 + 0 列标签。"""
+    entry = LogEntry(level=LogLevel.ERROR, file="main.tex", line=1, text="boom")
+    lines = _summary([entry], width=48).splitlines()
+    footer_index = next(i for i, line in enumerate(lines) if line.startswith("下一步："))
+
+    assert lines[footer_index - 2] == ""
+    assert lines[footer_index - 1] == "-" * 48
+    assert lines[footer_index + 1].startswith("        ")
+
+
+def test_reference_added_block_has_leading_rule() -> None:
+    summary = print_summary(
+        [],
+        use_logger=False,
+        stream=StringIO(),
+        ref_added_keys=["alpha"],
+        ref_total=1,
+        width=48,
+    )
+    lines = summary.splitlines()
+    added_index = next(i for i, line in enumerate(lines) if line.startswith("[+]"))
+
+    assert lines[added_index - 1] == "-" * 48
+    total_line = next(line for line in lines if "[参考文献] 共 1 篇" in line)
+    assert total_line.startswith("    [参考文献]")
+
+
+def test_top_cited_closing_rule_is_reused_as_footer_separator() -> None:
+    summary = print_summary(
+        [],
+        use_logger=False,
+        stream=StringIO(),
+        ref_key_counts={"KeyA": 2},
+        width=48,
+    )
+    lines = summary.splitlines()
+    footer_index = next(i for i, line in enumerate(lines) if line.startswith("下一步："))
+
+    assert lines[footer_index - 1] == "-" * 48
+    assert not lines[footer_index - 2].startswith("-")
 
 
 def test_brief_hint_is_one_line_without_commands() -> None:

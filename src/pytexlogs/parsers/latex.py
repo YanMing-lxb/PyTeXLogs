@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.models import BaseLogParser, LogEntry, LogLevel, ParsedLog
+from ..core.rule_ids import structural_rule_id
 
 __all__ = [
     "LATEX_LOG_HINTS",
@@ -56,13 +57,15 @@ latex_error_re2 = re.compile(r"^!(?: (.+) Error:)? (.+?)$")
 overfull_box_re = re.compile(r"^(Overfull \\[vh]box \([^)]+\)) in paragraph at lines (\d+)--(\d+)$")
 overfull_box_alt_re = re.compile(r"^(Overfull \\[vh]box \([^)]+\)) detected at line (\d+)$")
 overfull_box_output_re = re.compile(
-    r"^(Overfull \\[vh]box \([^)]+\)) has occurred while \\output is active(?: \((\d+)\))?$"
+    r"^(Overfull \\[vh]box \([^)]+\)) has occurred while \\output is active"
+    r"(?:\s*(?:\((\d+)\)|\[([^\]\n]*)\]))?$"
 )
 
 underfull_box_re = re.compile(r"^(Underfull \\[vh]box \([^)]+\)) in paragraph at lines (\d+)--(\d+)$")
 underfull_box_alt_re = re.compile(r"^(Underfull \\[vh]box \([^)]+\)) detected at line (\d+)$")
 underfull_box_output_re = re.compile(
-    r"^(Underfull \\[vh]box \([^)]+\)) has occurred while \\output is active(?: \((\d+)\))?$"
+    r"^(Underfull \\[vh]box \([^)]+\)) has occurred while \\output is active"
+    r"(?:\s*(?:\((\d+)\)|\[([^\]\n]*)\]))?$"
 )
 
 latex_warn_re = re.compile(
@@ -212,6 +215,68 @@ _BAD_BOX_PATTERNS: tuple[tuple[re.Pattern[str], bool], ...] = (
 )
 
 
+_BOX_SIZE_RE = re.compile(r"\(([\d.]+)pt too (?:wide|high)\)")
+_BOX_BADNESS_RE = re.compile(r"\(badness (\d+)\)")
+
+#: 错误帧里值得单独保留的上下文行：``Runaway argument?``、``<argument>`` 片段、
+#: ``See the ...`` 手册指引。它们已经被拼进 text，保留结构化副本供
+#: ``--context`` 折叠展示与 JSON 消费。
+_ERROR_CONTEXT_LINE_RE = re.compile(
+    r"^(?:Runaway argument|See the |Type  H <return>|<argument>|<recently read>|<to be read again>)"
+)
+
+
+def _box_metrics(box_phrase: str, *, is_overfull: bool) -> dict[str, Any]:
+    """从 ``Overfull \\hbox (12.3pt too wide)`` 这类短语里抽结构化数值。"""
+    kind = "hbox" if "\\hbox" in box_phrase else "vbox"
+    metrics: dict[str, Any] = {"kind": kind}
+    if is_overfull:
+        match = _BOX_SIZE_RE.search(box_phrase)
+        if match:
+            try:
+                metrics["magnitude_pt"] = float(match.group(1))
+            except ValueError:
+                pass
+    else:
+        match = _BOX_BADNESS_RE.search(box_phrase)
+        if match:
+            metrics["badness"] = int(match.group(1))
+    return metrics
+
+
+def _detect_build_outcome(log_text: str, pages_output: int) -> str:
+    """判断一次 TeX 构建的结局：``ok`` / ``fatal`` / ``no_output`` / ``truncated``。
+
+    TeX 正常结束必写 ``Transcript written on ...``；被 kill/超时的日志没有该行，过去
+    只表现为 ``pages_output == 0``，与“跑完但确实没有输出页”无法区分。
+    """
+    if "Fatal error occurred" in log_text:
+        return "fatal"
+    if "No pages of output." in log_text:
+        return "no_output"
+    if "Output written on" in log_text or pages_output > 0:
+        return "ok"
+    if "Transcript written on" in log_text:
+        return "no_output"
+    return "truncated"
+
+
+def _detect_build_outcome_detail(log_text: str, build_outcome: str) -> str:
+    """提取可直接展示的原始结局证据行；没有证据时返回空字符串。"""
+    needles = {
+        "ok": ("Output written on",),
+        "fatal": ("Fatal error occurred",),
+        "no_output": ("No pages of output.", "Transcript written on"),
+    }.get(build_outcome, ())
+    if not needles:
+        return ""
+    for line in reversed(log_text.splitlines()):
+        stripped = line.strip()
+        if stripped and any(needle in stripped for needle in needles):
+            return stripped
+    return ""
+
+
 class LatexLogParser(BaseLogParser):
     """LaTeX .log 日志解析器（兼容旧 API）。"""
 
@@ -291,6 +356,9 @@ class LatexLogParser(BaseLogParser):
         if m:
             pages_output = int(m.group(1))
 
+        build_outcome = _detect_build_outcome(log_text, pages_output)
+        build_outcome_detail = _detect_build_outcome_detail(log_text, build_outcome)
+
         # 单次遍历统计各等级条数：比两次 sum(生成器) 少扫一遍列表。
         level_counts: dict[LogLevel, int] = {}
         for entry in self.build_log:
@@ -304,6 +372,8 @@ class LatexLogParser(BaseLogParser):
             "overfull_boxes": self._overfull_boxes,
             "underfull_boxes": self._underfull_boxes,
             "pages_output": pages_output,
+            "build_outcome": build_outcome,
+            "build_outcome_detail": build_outcome_detail,
         }
 
         return ParsedLog(
@@ -336,12 +406,18 @@ class LatexLogParser(BaseLogParser):
         t = self.current_result.get("type")
         if t is None:
             return
+        text = str(self.current_result.get("text", "")).rstrip()
         entry = LogEntry(
             level=t,
             file=str(self.current_result.get("file", "")),
             line=int(self.current_result.get("line", 1) or 1),
-            text=str(self.current_result.get("text", "")).rstrip(),
+            text=text,
             error_pos_text=str(self.current_result.get("error_pos_text", "")),
+            rule_id=structural_rule_id(text),
+            line_end=self.current_result.get("line_end"),  # type: ignore[arg-type]
+            page=self.current_result.get("page"),  # type: ignore[arg-type]
+            metrics=self.current_result.get("metrics"),  # type: ignore[arg-type]
+            context="\n".join(self.current_result.get("context_parts") or []) or None,
         )
         self.build_log.append(entry)
         # 重置为空缓冲：否则下一分支入口的 ``type is not None`` guard 仍命中旧字典，
@@ -371,6 +447,7 @@ class LatexLogParser(BaseLogParser):
                     line=1,
                     text=text,
                     error_pos_text="",
+                    rule_id="missing_glyph",
                 )
             )
             return
@@ -406,13 +483,30 @@ class LatexLogParser(BaseLogParser):
                     line=1,
                     text=text,
                     error_pos_text="",
+                    rule_id="missing_glyph",
                 )
             )
+
+    def _append_error_context(self, line: str) -> None:
+        """把错误帧上下文同时写进 text（旧快照）与 context_parts（结构化副本）。"""
+        self.current_result["text"] = str(self.current_result.get("text", "")) + "\n" + line
+        self.current_result.setdefault("context_parts", []).append(line)
 
     def _parse_line(self, line: str) -> None:
         if self.current_result is None:
             return
         line = line.strip("\x00\r")
+
+        # 错误帧里的上下文行（Runaway argument? / See the ...）不能像普通续行
+        # 那样只收一行就关帧，否则紧随其后的 <argument> 与 l.N 全部丢失。
+        if (
+            self.search_empty_line
+            and self.inside_error
+            and self.current_result.get("type") == LogLevel.ERROR
+            and _ERROR_CONTEXT_LINE_RE.match(line)
+        ):
+            self._append_error_context(line)
+            return
 
         if self.search_empty_line:
             if not line or (self.inside_error and line.startswith(" ")):
@@ -552,6 +646,9 @@ class LatexLogParser(BaseLogParser):
             return
 
         if self.inside_error:
+            if _ERROR_CONTEXT_LINE_RE.match(line):
+                self._append_error_context(line)
+                return
             match = _error_context_re.match(line)
             if match:
                 self.current_result["line"] = int(match.group("line"))
@@ -763,7 +860,8 @@ class LatexLogParser(BaseLogParser):
         """返回首个命中的坏盒子 ``(pattern, match, is_overfull, is_output)``；未命中返回 None。
 
         ``is_output`` 表示该模式是 ``... has occurred while \\output is active`` 变体：
-        它的 group(2) 是页号而不是行号，调用方不能把它当行号使用。
+        它的 group(2)/group(3) 是页号（圆括号/方括号两种写法）而不是行号，调用方不能把它
+        当行号使用。
 
         空白行不可能命中坏盒子正则，直接跳过整张正则表，避免尾随空续行上的冗余扫描。
         """
@@ -794,14 +892,23 @@ class LatexLogParser(BaseLogParser):
         if self.current_result and self.current_result.get("type") is not None:
             self._flush_current()
         file = self._get_current_file()
+        box_phrase = match.group(1)
+        metrics = _box_metrics(box_phrase, is_overfull=is_overfull)
+        line_end: int | None = None
+        page_num: int | None = None
         if is_output:
-            # ``has occurred while \output is active (7)`` 的括号里是页号；
-            # 冒充行号会给出错误的源码定位，因此行号固定 1，并保留整句（含页号）。
+            # ``has occurred while \output is active [3]`` / ``active []`` /
+            # ``active (7)`` 的括号里是页号（可为空或罗马数字）；冒充行号会给出错误的
+            # 源码定位，因此行号固定 1，并保留整句（含页号）。
             text = match.group(0)
             line_num = 1
+            raw_page = (match.group(2) or match.group(3) or "").strip() if match.re.groups >= 3 else ""
+            page_num = int(raw_page) if raw_page.isdigit() else None
         else:
-            text = match.group(1)
+            text = box_phrase
             line_num = int(match.group(2)) if match.group(2) else 1
+            if match.re.groups >= 3 and match.group(3):
+                line_end = int(match.group(3))
         if is_overfull:
             self._overfull_boxes += 1
         else:
@@ -812,6 +919,9 @@ class LatexLogParser(BaseLogParser):
             line=line_num,
             text=text,
             error_pos_text="",
+            line_end=line_end,
+            page=page_num,
+            metrics=metrics,
         )
         self.search_empty_line = False
         return True

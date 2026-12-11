@@ -97,10 +97,25 @@ def test_cli_json_shape_is_stable(project: Path) -> None:
         "source_path",
         "entries",
         "stats",
+        "jobname",
+        "auxdir",
+        "outcome",
+        "fls_file",
     }, "CLI JSON 的字段名变了（raw_text 已从 CLI 导出中移除）"
     assert tr["tool_name"] == "latex"  # 由解析器给出，而不是文件后缀
     assert tr["stats"]["entries_count"] == len(tr["entries"])
-    assert {"level", "file", "line", "text", "error_pos_text"} == set(tr["entries"][0])
+    assert {
+        "level",
+        "file",
+        "line",
+        "text",
+        "error_pos_text",
+        "rule_id",
+        "line_end",
+        "page",
+        "metrics",
+        "context",
+    } == set(tr["entries"][0])
     assert tr["entries"][0]["level"] == "error"
 
 

@@ -20,18 +20,24 @@ from .formatter import (
     _LEVEL_DISPLAY,
     CATEGORY_LABEL,
     CATEGORY_ORDER,
+    COLOR_ACCENT,
+    COLOR_DIM,
+    COLOR_ERROR,
+    COLOR_GREEN,
     ENTRY_INDENT,
     _display_path,
     _format_entry_lines,
     _format_hint_lines,
     _format_ref_block,
     _format_title_rule,
+    _format_top_boxes,
     _format_top_cited,
     _group_by,
     _markup_escape,
     _measure,
     _strip_rich_markup,
     _t,
+    _wrap_text,
     resolve_summary_width,
 )
 
@@ -94,7 +100,14 @@ def _get_console() -> Any:
     try:
         from rich.console import Console
 
-        _RICH_CONSOLE = Console(highlight=False, markup=True, soft_wrap=False)
+        _RICH_CONSOLE = Console(
+            highlight=False,
+            markup=True,
+            soft_wrap=False,
+            # Windows 11 / Windows Terminal 支持 ANSI；rich 默认按 legacy
+            # Windows 控制台处理会直接剥掉颜色，必须显式关闭。
+            legacy_windows=False,
+        )
     except Exception:
         _RICH_CONSOLE = _FallbackConsole()
     return _RICH_CONSOLE
@@ -121,6 +134,15 @@ def log_editor_jumps(entries: list[LogEntry], logger: logging.Logger | None = No
         logger.log(level, msg)
 
 
+_FOOTER_ERROR_TEXT = "先修上面的 ERROR（按 file:line 定位）再重跑；只剩排版/字体警告且 PDF 正常时可继续。"
+_FOOTER_OK_TEXT = "按 file:line 核对上面的警告；仅排版/字体类且 PDF 正常时可继续。"
+
+
+def _footer_text(has_errors: bool = False) -> str:
+    """返回页脚正文；语言切换走当前上下文的翻译函数。"""
+    return _t(_FOOTER_ERROR_TEXT if has_errors else _FOOTER_OK_TEXT)
+
+
 def format_footer(has_errors: bool = False) -> str:
     """统一的「下一步」页脚：只给动作，不重复计数。
 
@@ -128,9 +150,34 @@ def format_footer(has_errors: bool = False) -> str:
     与 pytexlogs 的摘要标题计数重复，还给出第二个出口。计数交给分组标题，
     页脚只保留一条可执行建议；没有 ERROR 时不再让人去修不存在的东西。
     """
-    if has_errors:
-        return _t("下一步：先修上面的 ERROR（按 file:line 定位）再重跑；只剩排版/字体警告且 PDF 正常时可继续。")
-    return _t("下一步：按 file:line 核对上面的警告；仅排版/字体类且 PDF 正常时可继续。")
+    return _t("下一步：") + _footer_text(has_errors)
+
+
+def _format_footer_lines(
+    has_errors: bool,
+    width: int,
+    text_len_fn: Callable[[str], int] | None = None,
+) -> list[tuple[str, str]]:
+    """返回 ``(markup, plain)`` 页脚行：0 列标签 + 8 列正文悬挂对齐。
+
+    页脚是独立块，不再复用 hint 的 ``↳``；标签与正文连写，
+    续行与正文起始列（标签宽度）对齐。
+    """
+    label = _t("下一步：")
+    text = _footer_text(has_errors)
+    prefix_plain = label
+    chunks = _wrap_text(
+        text,
+        max(4, width - _measure(prefix_plain, text_len_fn)),
+        text_len_fn,
+    )
+    first_plain = prefix_plain + chunks[0]
+    first_markup = f"[bold {COLOR_GREEN}]{_markup_escape(label)}[/]{_markup_escape(chunks[0])}"
+    result: list[tuple[str, str]] = [(first_markup, first_plain)]
+    continuation = " " * _measure(prefix_plain, text_len_fn)
+    for chunk in chunks[1:]:
+        result.append((continuation + _markup_escape(chunk), continuation + chunk))
+    return result
 
 
 def print_summary(
@@ -156,6 +203,9 @@ def print_summary(
     jobname: str | None = None,
     root_file: str | None = None,
     width: int | None = None,
+    top_boxes: int = 0,
+    min_box_pt: float = 0.0,
+    show_context: bool = False,
 ) -> str:
     """按类别/等级分组打印日志摘要并返回拼接字符串。
 
@@ -165,11 +215,16 @@ def print_summary(
         show_hints: 是否为 ERROR/WARNING 条目追加一行可执行建议（见 :mod:`pytexlogs.hints`）。
         hint_style: ``"brief"``（默认）只输出一行说明；``"full"`` 追加完整排查步骤与命令，
             供 ``-r --verbose`` 或排障时使用。
-        show_footer: 末尾是否打印一行统一的「下一步」页脚；调用方不应再自己拼计数。
+        show_footer: 末尾是否打印独立的「下一步」块（分隔线 + 0 列标签）；调用方不应再自己拼计数。
         jobname: 可选项目 jobname，用于把 hint 里的 ``biber <jobname>`` 替换正确。
         root_file: 可选主 ``.tex`` 路径；子文件条目不能自己充当项目根文件。
         width: 版式宽度；``None`` 沿用 :data:`SUMMARY_TOTAL_LEN`（74）。PyTeXMK 等
             调用方可按自身控制台宽度传入，小于 ``MIN_SUMMARY_WIDTH`` 时自动收敛。
+        top_boxes: 在摘要末尾追加「最宽盒子 Top N」；只有本次渲染包含
+            ``typesetting`` 等级（即 ``--show-info``）时才生效，默认 0 保持旧版式。
+        min_box_pt: ``top_boxes`` 排行时过滤 ``magnitude_pt`` 低于该值的条目；
+            默认 0 表示不过滤。
+        show_context: 在 ERROR 条目下折叠展示 ``Runaway argument?`` 等上下文行。
         language / translate_fn: 仅本次渲染临时覆盖当前上下文的语言/翻译函数；
             返回前恢复，线程或协程并发调用不会互相串语言。
     """
@@ -227,11 +282,16 @@ def print_summary(
         else:
             levels_to_show = ["error"]
 
+        first_level = True
         for level in levels_to_show:
             categories_data = grouped[level]
             total_entries = sum(len(categories_data[cat]) for cat in CATEGORY_ORDER)
             if total_entries == 0:
                 continue
+
+            if not first_level:
+                emit("", "")
+            first_level = False
 
             level_meta = _LEVEL_DISPLAY[level]
             log_fn = _log_fn(level)
@@ -251,8 +311,8 @@ def print_summary(
                 dashes_count = max(0, layout_width - _measure(cat_prefix, text_len_fn))
                 cat_plain = f"{cat_prefix}{'-' * dashes_count}"
                 cat_markup = (
-                    f"[bold #d79921]+--[/] [bold]{_markup_escape(cat_label)}[/] "
-                    f"[dim]· {len(entries)}[/] [bold #d79921]{'-' * dashes_count}[/]"
+                    f"[bold {COLOR_ACCENT}]+--[/] [bold]{_markup_escape(cat_label)}[/] "
+                    f"[{COLOR_DIM}]· {len(entries)}[/] [bold {COLOR_ACCENT}]{'-' * dashes_count}[/]"
                 )
                 emit(cat_markup, cat_plain, log_fn)
 
@@ -264,10 +324,16 @@ def print_summary(
                         )
                         more_short = " " * ENTRY_INDENT + _t("… 还有 {n} 条（--max-entries 0）").format(n=hidden)
                         more_plain = more_full if _measure(more_full, text_len_fn) <= layout_width else more_short
-                        emit(f"[dim]{_markup_escape(more_plain)}[/]", more_plain, log_fn)
+                        emit(f"[{COLOR_DIM}]{_markup_escape(more_plain)}[/]", more_plain, log_fn)
                         break
 
-                    for entry_markup, entry_plain in _format_entry_lines(entry, display_cwd, layout_width, text_len_fn):
+                    for entry_markup, entry_plain in _format_entry_lines(
+                        entry,
+                        display_cwd,
+                        layout_width,
+                        text_len_fn,
+                        show_context=show_context,
+                    ):
                         emit(entry_markup, entry_plain, log_fn)
 
                     if show_hints and level in ("error", "warning"):
@@ -293,6 +359,14 @@ def print_summary(
                             for hint_markup, hint_plain in _format_hint_lines(hint_body, layout_width, text_len_fn):
                                 emit(hint_markup, hint_plain)
 
+        has_refs = bool(
+            ref_change_report or ref_added_keys or ref_removed_keys or (ref_total and ref_total > 0) or ref_key_counts
+        )
+        if has_refs:
+            if output_lines:
+                emit("", "")
+            emit(f"[{COLOR_DIM}]{'-' * layout_width}[/]", "-" * layout_width)
+
         if ref_change_report:
             emit(ref_change_report, ref_change_report)
 
@@ -303,9 +377,10 @@ def print_summary(
             added_block_markup = _format_ref_block(
                 added_header,
                 sorted(ref_added_keys),
-                symbol_style="bold green",
+                symbol_style=f"bold {COLOR_GREEN}",
+                symbol="[+]",
                 width=layout_width,
-                indent="  ",
+                indent="    ",
                 text_len_fn=text_len_fn,
             )
             for line, plain in added_block_markup:
@@ -318,9 +393,10 @@ def print_summary(
             removed_block_markup = _format_ref_block(
                 removed_header,
                 sorted(ref_removed_keys),
-                symbol_style="bold red",
+                symbol_style=f"bold {COLOR_ERROR}",
+                symbol="[-]",
                 width=layout_width,
-                indent="  ",
+                indent="    ",
                 text_len_fn=text_len_fn,
             )
             for line, plain in removed_block_markup:
@@ -337,8 +413,8 @@ def print_summary(
                 body = f"{total_t} {ref_total} {pian_t}{comma_sep}{unchanged_t} {ref_unchanged or 0} {pian_t}"
             else:
                 body = f"{total_t} {ref_total}{comma_sep}{unchanged_t} {ref_unchanged or 0}"
-            total_plain = f"  [{ref_label}] {body}"
-            total_markup = f"[bold]  {_markup_escape(f'[{ref_label}]')} [/]{_markup_escape(body)}"
+            total_plain = f"    [{ref_label}] {body}"
+            total_markup = f"[bold]    {_markup_escape(f'[{ref_label}]')} [/]{_markup_escape(body)}"
             emit(total_markup, total_plain)
 
         if ref_key_counts and len(ref_key_counts) > 0:
@@ -351,9 +427,26 @@ def print_summary(
             for line, plain in top_block_markup:
                 emit(line, plain)
 
+        if top_boxes > 0 and "typesetting" in levels_to_show:
+            box_entries = [entry for cat in CATEGORY_ORDER for entry in grouped["typesetting"][cat]]
+            for line, plain in _format_top_boxes(
+                box_entries,
+                top_n=top_boxes,
+                width=layout_width,
+                text_len_fn=text_len_fn,
+                cwd=display_cwd,
+                min_box_pt=min_box_pt,
+            ):
+                emit(line, plain)
+
         if show_footer:
             has_errors = any(grouped["error"][cat] for cat in CATEGORY_ORDER)
-            for footer_markup, footer_plain in _format_hint_lines(format_footer(has_errors), layout_width, text_len_fn):
+            last_is_rule = bool(output_lines and output_lines[-1] == "-" * layout_width)
+            if not last_is_rule:
+                if output_lines:
+                    emit("", "")
+                emit(f"[{COLOR_DIM}]{'-' * layout_width}[/]", "-" * layout_width)
+            for footer_markup, footer_plain in _format_footer_lines(has_errors, layout_width, text_len_fn):
                 emit(footer_markup, footer_plain)
 
         return "\n".join(output_lines)
@@ -387,6 +480,11 @@ def _entry_as_log_entry(entry: LogEntry | ReportEntry) -> LogEntry:
         line=entry.line or 0,
         text=entry.text or "",
         error_pos_text=entry.error_pos_text or "",
+        rule_id=entry.rule_id,
+        line_end=entry.line_end,
+        page=entry.page,
+        metrics=entry.metrics,
+        context=entry.context,
     )
 
 

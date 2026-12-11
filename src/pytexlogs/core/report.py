@@ -14,9 +14,11 @@ from .models import (
     ConfigIgnoredReport,
     LogLevel,
     ParsedPipelineReport,
+    ParseFailure,
     PipelineMeta,
     ReferencesReport,
     ReportEntry,
+    ReportWriteResult,
     ToolResultReport,
 )
 
@@ -31,6 +33,7 @@ _NESTED_FIELDS: dict[str, type[Any]] = {
     "pipeline": PipelineMeta,
     "references": ReferencesReport,
     "config_ignored": ConfigIgnoredReport,
+    "report_write": ReportWriteResult,
 }
 
 #: 需要递归还原的元素字段 → 元素类型。
@@ -38,6 +41,7 @@ _LIST_FIELDS: dict[str, type[Any]] = {
     "entries": ReportEntry,
     "suppressed_entries": ReportEntry,
     "tool_results": ToolResultReport,
+    "parse_failures": ParseFailure,
 }
 
 

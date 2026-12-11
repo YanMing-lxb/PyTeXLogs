@@ -33,7 +33,7 @@ from .models import LogEntry, ParsedLog, level_from_value
 __all__ = ["CACHE_SCHEMA", "cache_dir", "cache_enabled", "clear_cache", "load", "store"]
 
 #: 缓存格式版本；条目结构变化时递增，旧缓存自然失效。
-CACHE_SCHEMA = 4
+CACHE_SCHEMA = 5
 
 #: 缓存文件数量上限；超出后按修改时间删除最旧的部分。
 _MAX_FILES = 128
@@ -57,6 +57,26 @@ def _cached_line(raw: Any) -> int:
         return int(raw)
     except TypeError, ValueError:
         return 1
+
+
+def _cached_optional_int(raw: Any) -> int | None:
+    """缓存里的可选整数原样转换；缺失或非法值返回 ``None``。"""
+    if raw is None:
+        return None
+    try:
+        return int(raw)
+    except TypeError, ValueError:
+        return None
+
+
+def _cached_metrics(raw: Any) -> dict[str, Any] | None:
+    """缓存里的结构化数值必须是 dict；旧缓存/损坏值按缺失处理。"""
+    return dict(raw) if isinstance(raw, dict) else None
+
+
+def _cached_text(raw: Any) -> str | None:
+    """缓存里的可选文本必须是 str；旧缓存/损坏值按缺失处理。"""
+    return raw if isinstance(raw, str) else None
 
 
 def _env_int(name: str) -> int | None:
@@ -160,6 +180,11 @@ def load(
                 line=_cached_line(item.get("line")),
                 text=item.get("text", ""),
                 error_pos_text=item.get("error_pos_text", ""),
+                rule_id=_cached_text(item.get("rule_id")) or None,
+                line_end=_cached_optional_int(item.get("line_end")),
+                page=_cached_optional_int(item.get("page")),
+                metrics=_cached_metrics(item.get("metrics")),
+                context=_cached_text(item.get("context")),
             )
             for item in data.get("entries", [])
         ]
@@ -214,6 +239,11 @@ def store(
                     "line": entry.line,
                     "text": entry.text,
                     "error_pos_text": entry.error_pos_text,
+                    "rule_id": entry.rule_id,
+                    "line_end": entry.line_end,
+                    "page": entry.page,
+                    "metrics": entry.metrics,
+                    "context": entry.context,
                 }
                 for entry in result.entries
             ],

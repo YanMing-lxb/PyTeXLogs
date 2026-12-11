@@ -136,8 +136,9 @@ class LogParserManager:
                 yield StepOutcome(step=step_name, spec=None, skipped_reason="unregistered")
                 continue
 
-            parser = spec.parser_cls(root_file=root_file)
-            parser_cls_name = spec.parser_cls.__name__
+            parser_cls = spec.resolve_parser_cls()
+            parser = parser_cls(root_file=root_file)
+            parser_cls_name = parser_cls.__name__
 
             if step_name in captured_outputs:
                 key = f"captured:{step_name}"
@@ -197,11 +198,23 @@ class LogParserManager:
                 parsed = parser.parse_file(log_path, root_file=root_file)
             except OSError as exc:
                 logger.warning("step=%s 读取日志失败: %s", step_name, exc, exc_info=True)
-                yield StepOutcome(step=step_name, spec=spec, skipped_reason="read_error")
+                yield StepOutcome(
+                    step=step_name,
+                    spec=spec,
+                    error=exc,
+                    log_path=log_path,
+                    skipped_reason="read_error",
+                )
                 continue
             except Exception as exc:  # noqa: BLE001 — 与 run_pipeline 保持一致
                 logger.warning("step=%s 解析失败: %s", step_name, exc, exc_info=True)
-                yield StepOutcome(step=step_name, spec=spec, error=exc, skipped_reason="error")
+                yield StepOutcome(
+                    step=step_name,
+                    spec=spec,
+                    error=exc,
+                    log_path=log_path,
+                    skipped_reason="error",
+                )
                 continue
 
             if parsed is None:

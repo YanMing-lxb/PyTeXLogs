@@ -116,7 +116,7 @@ def test_run_pipeline_report_contract(tmp_path: Path) -> None:
     assert report.pipeline.total_steps >= 1
     assert report.tool_results
     assert report.references.current_keys == ["foo"]
-    report_path = Path(report.custom_fields["_report_path"])
+    report_path = Path(report.report_write.path or "")
     assert report_path.is_file()
     payload = json.loads(report_path.read_text(encoding="utf-8"))
     for key in ("schema_version", "jobname", "pipeline", "tool_results", "references"):
@@ -282,6 +282,22 @@ def test_empty_report_can_be_used_as_baseline(tmp_path: Path, capsys) -> None:
     )
     assert rc == 2
     assert "tool_results" in err
+
+
+def test_baseline_top_level_array_is_clean_usage_error(tmp_path: Path, capsys) -> None:
+    """顶层为 JSON 数组（非 object）必须映射为可读用法错误，不冒 Python 堆栈。"""
+    _make_log(tmp_path)
+    array_baseline = tmp_path / "array.json"
+    array_baseline.write_text('[{"tool_name": "latex", "entries": []}]', encoding="utf-8")
+
+    rc, _out, err = _run(
+        ["check", str(tmp_path), "--baseline", str(array_baseline), "--lang", "zh"],
+        capsys,
+    )
+    assert rc == 2
+    assert "基线报告格式不可用" in err
+    # 异常已被映射为用法错误：不能落到顶层通用处理器的“CLI 异常”分支。
+    assert "CLI 异常" not in err
 
 
 def _entry_texts(report) -> list[str]:
@@ -465,7 +481,7 @@ def test_report_metadata_roundtrip(tmp_path: Path) -> None:
     assert report.references.bcf_file == ""
     assert report.references.summary
 
-    payload = json.loads(Path(report.custom_fields["_report_path"]).read_text(encoding="utf-8"))
+    payload = json.loads(Path(report.report_write.path or "").read_text(encoding="utf-8"))
     assert payload["pipeline"]["skipped_reasons"]["typo_step"] == "unregistered"
     assert payload["references"]["mode"] == "bibtex"
 
@@ -488,6 +504,7 @@ def test_old_report_without_new_metadata_loads_with_defaults(tmp_path: Path) -> 
     report = load_report(path)
     assert report.pipeline.skipped_reasons == {}
     assert report.pipeline.errored_steps == []
+    assert report.pipeline.outcome == "unknown"
     assert report.references.mode == "unknown"
     assert report.references.summary == ""
 

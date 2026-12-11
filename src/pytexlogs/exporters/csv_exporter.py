@@ -24,10 +24,11 @@ def to_csv(
     language: str | None = None,
     include_hints: bool = True,
 ) -> str:
-    """将三种输入导出为 CSV 字符串；表头严格为 file,line,level,category,tool,text,hint,source_path。
+    """将三种输入导出为 CSV 字符串；表头为 file,line,level,category,tool,text,hint,source_path,rule_id。
 
     ``language`` 为可选提示语言：``"en"`` 时 ``hint`` 列取英文说明（缺失回退
-    中文），``None``/其他值保持默认中文。表头与其他列不变。
+    中文），``None``/其他值保持默认中文。前 8 列与旧版完全一致，``rule_id``
+    只在末尾追加，旧消费方按列位置读取不受影响。
     ``include_hints=False`` 时跳过逐行 hint 计算（大日志导出可显著省时），
     ``hint`` 列保留为空字符串。
     以 ``= + - @`` 等开头的文本会加 ``'`` 前缀，防止表格软件把日志内容
@@ -40,7 +41,7 @@ def to_csv(
 
     buf = StringIO()
     writer = csv.writer(buf, lineterminator="\n")
-    writer.writerow(["file", "line", "level", "category", "tool", "text", "hint", "source_path"])
+    writer.writerow(["file", "line", "level", "category", "tool", "text", "hint", "source_path", "rule_id"])
 
     for entry, category, tool, source_path in flat:
         if not isinstance(entry, LogEntry):
@@ -66,6 +67,7 @@ def to_csv(
                 _csv_safe_cell(" ".join((entry.text or "").splitlines())),
                 _csv_safe_cell(hint_text),
                 _csv_safe_cell(source_path or ""),
+                _csv_safe_cell(entry.rule_id or ""),
             ]
         )
 

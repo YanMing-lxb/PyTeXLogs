@@ -7,11 +7,12 @@ import warnings
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .fls import find_usable_fls, inspect_fls
 from .ignore import apply_ignore
 from .logkind import _append_captured_steps, plan_default_steps
 from .manager import LogParserManager
@@ -21,9 +22,11 @@ from .models import (
     LogLevel,
     ParsedLog,
     ParsedPipelineReport,
+    ParseFailure,
     PipelineMeta,
     ReferencesReport,
     ReportEntry,
+    ReportWriteResult,
     ToolResultReport,
 )
 from .reftracker import RefChangeTracker
@@ -279,6 +282,8 @@ def run_pipeline(
     summary_width: int | None = None,
     show_hints: bool | None = None,
     show_info: bool | None = None,
+    step_status: Mapping[str, str] | None = None,
+    include_references: bool = True,
 ) -> ParsedPipelineReport:
     """入口函数：日志发现 → 解析 → 汇总 → 终端打印 → 报告写盘 → 返回结构化报告。
 
@@ -295,7 +300,8 @@ def run_pipeline(
     一份大日志时刷屏；显式传 ``None`` 可恢复全量输出。``summary_width`` 用于
     按调用方控制台宽度覆盖默认 74 列版式。``show_hints`` / ``show_info`` 默认
     ``False``，需要与 CLI 相同的建议/提示级展示时显式打开；``print_terminal=False``
-    可关闭终端摘要，只返回报告。
+    可关闭终端摘要，只返回报告。``include_references=False`` 跳过 aux/bcf 引用
+    跟踪与状态回写，只保留编译诊断，适合 PyTeXMK 的每次构建快速路径。
     """
     if captured_outputs is None:
         captured_outputs = {}
@@ -389,7 +395,9 @@ def run_pipeline(
             summary_width=effective_width,
             show_hints=bool(effective_show_hints),
             show_info=bool(effective_show_info),
+            step_status=step_status,
             ephemeral_auxdir=_td is not None,
+            include_references=include_references,
         )
     finally:
         if _td is not None:
@@ -398,11 +406,20 @@ def run_pipeline(
             _sh.rmtree(_td, ignore_errors=True)
 
 
-def _entry_to_report(entry: Any) -> ReportEntry:
+def _entry_to_report(entry: Any, tool_name: str = "") -> ReportEntry:
     """把运行时条目对象统一转成报告条目（保留给旧调用/测试的兼容入口）。"""
     if isinstance(entry, ReportEntry):
         return entry
-    return ReportEntry.from_log_entry(entry)
+    report = ReportEntry.from_log_entry(entry)
+    if report.rule_id is None:
+        from ..hints import rule_id_for_entry_text
+
+        report.rule_id = rule_id_for_entry_text(
+            report.text,
+            report.error_pos_text or "",
+            tool_name,
+        )
+    return report
 
 
 @dataclass(slots=True)
@@ -412,6 +429,9 @@ class _ParseStageResult:
     skipped_reasons: dict[str, str]
     errored_steps: list[str]
     duration_ms: int
+    build_outcome: str = "unknown"
+    build_outcome_detail: str = ""
+    parse_failures: list[ParseFailure] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -419,6 +439,47 @@ class _IgnoreStageResult:
     tool_reports: list[ToolResultReport]
     severity_counts: dict[str, dict[str, int]]
     config_ignored: ConfigIgnoredReport
+
+
+_BUILD_OUTCOME_RANK: dict[str, int] = {
+    "unknown": 0,
+    "ok": 1,
+    "no_output": 2,
+    "truncated": 3,
+    "fatal": 4,
+}
+
+
+def aggregate_build_outcome(tool_reports: list[ToolResultReport]) -> str:
+    """多 compile 结果取最严重者：fatal > truncated > no_output > ok > unknown。"""
+    worst = "unknown"
+    for report in tool_reports:
+        value = report.stats.get("build_outcome")
+        if not isinstance(value, str):
+            continue
+        if _BUILD_OUTCOME_RANK.get(value, 0) > _BUILD_OUTCOME_RANK[worst]:
+            worst = value
+    return worst
+
+
+def aggregate_build_outcome_detail(tool_reports: list[ToolResultReport]) -> str:
+    """取最严重 build outcome 对应的原始证据；同等级取首个非空证据。"""
+    worst = "unknown"
+    detail = ""
+    for report in tool_reports:
+        value = report.stats.get("build_outcome")
+        if not isinstance(value, str):
+            continue
+        report_detail = report.stats.get("build_outcome_detail")
+        report_detail = report_detail if isinstance(report_detail, str) else ""
+        rank = _BUILD_OUTCOME_RANK.get(value, 0)
+        worst_rank = _BUILD_OUTCOME_RANK.get(worst, 0)
+        if rank > worst_rank:
+            worst = value
+            detail = report_detail
+        elif rank == worst_rank and not detail and report_detail:
+            detail = report_detail
+    return detail
 
 
 def _parse_stage(
@@ -434,6 +495,7 @@ def _parse_stage(
     skipped_steps: list[str] = []
     skipped_reasons: dict[str, str] = {}
     errored_steps: list[str] = []
+    parse_failures: list[ParseFailure] = []
     tool_reports: list[ToolResultReport] = []
 
     for outcome in manager.iter_steps(
@@ -463,10 +525,18 @@ def _parse_stage(
                 "type": type(outcome.error).__name__,
                 "message": str(outcome.error),
             }
+            parse_failures.append(
+                ParseFailure(
+                    step=outcome.step,
+                    error_type=parse_exception["type"],
+                    message=parse_exception["message"],
+                    log_file=str(outcome.log_path) if outcome.log_path else "",
+                )
+            )
 
         parsed = outcome.parsed
         entries = list(parsed.entries) if isinstance(parsed, ParsedLog) else []
-        report_entries = [_entry_to_report(entry) for entry in entries]
+        report_entries = [_entry_to_report(entry, outcome.step) for entry in entries]
 
         stats: dict[str, Any] = {}
         if isinstance(parsed, ParsedLog) and isinstance(parsed.stats, dict):
@@ -491,6 +561,9 @@ def _parse_stage(
         skipped_reasons=skipped_reasons,
         errored_steps=errored_steps,
         duration_ms=int((time.perf_counter() - t0) * 1000),
+        build_outcome=aggregate_build_outcome(tool_reports),
+        build_outcome_detail=aggregate_build_outcome_detail(tool_reports),
+        parse_failures=parse_failures,
     )
 
 
@@ -632,13 +705,14 @@ def _write_report_stage(
     report_path: str | Path | None,
     ephemeral_auxdir: bool,
 ) -> None:
-    """写报告文件；失败写进 ``custom_fields``，不影响主流程。"""
+    """写报告文件；结果记录在公开的 ``report.report_write``，不影响主流程。"""
     from .report import _write_report_impl
 
     # 内部临时 auxdir 在 finally 会被删除，默认报告不能落在那里。
     report_dir = Path.cwd() if ephemeral_auxdir else auxdir_path
     default_report_path = report_dir / f"{jobname}.pytexmk-report.json"
     actual_path = Path(report_path) if report_path else default_report_path
+    result = ReportWriteResult(attempted=True)
     write_error: str | None = None
     try:
         result_path, write_error = _write_report_impl(report, actual_path)
@@ -647,9 +721,10 @@ def _write_report_stage(
         result_path = None
         write_error = f"{type(exc).__name__}: {exc}"
     if result_path is not None:
-        report.custom_fields["_report_path"] = str(result_path)
+        result.path = str(result_path)
     elif write_error:
-        report.custom_fields["_report_write_error"] = write_error
+        result.error = write_error
+    report.report_write = result
 
 
 def _run_pipeline_impl(
@@ -672,6 +747,8 @@ def _run_pipeline_impl(
     show_hints: bool = False,
     show_info: bool = False,
     ephemeral_auxdir: bool = False,
+    step_status: Mapping[str, str] | None = None,
+    include_references: bool = True,
 ) -> ParsedPipelineReport:
     """流水线编排：解析 → 引用跟踪 → 忽略过滤 → 报告 → 渲染/写盘。"""
     auxdir_path = Path(auxdir)
@@ -689,6 +766,34 @@ def _run_pipeline_impl(
         captured_outputs,
         root_file,
     )
+
+    status_map = {str(name): str(status) for name, status in (step_status or {}).items()}
+    failed_steps = [name for name, status in status_map.items() if status not in ("ok", "skipped")]
+    tool_reports = list(parse_result.tool_reports)
+    reported_tools = {report.tool_name for report in tool_reports}
+    for name in failed_steps:
+        if name in reported_tools:
+            continue
+        # 工具退出码非零但没有留下可解析日志：必须显式记一条 error，
+        # 否则整条流水线看起来“0 error”，CI 会放过真实失败。
+        tool_reports.append(
+            ToolResultReport(
+                tool_name=name,
+                category="unknown",
+                importance="high",
+                entries=[
+                    ReportEntry(
+                        level="error",
+                        file="",
+                        line=1,
+                        text=f"工具 {name} 执行失败（退出码非零，且没有可解析日志）",
+                        rule_id="tool_failed",
+                    )
+                ],
+                stats={"tool_failed": True},
+            )
+        )
+
     pipeline_meta = PipelineMeta(
         total_steps=len(steps),
         attempted_steps=len(steps) - len(parse_result.skipped_steps),
@@ -697,13 +802,44 @@ def _run_pipeline_impl(
         parse_ms=parse_result.duration_ms,
         skipped_reasons=parse_result.skipped_reasons,
         errored_steps=parse_result.errored_steps,
+        outcome=parse_result.build_outcome,
+        outcome_detail=parse_result.build_outcome_detail,
+        step_status=status_map,
+        failed_steps=failed_steps,
+        parse_failures=parse_result.parse_failures,
     )
+    primary_log = auxdir_path / f"{jobname}.log"
+    log_file = ""
+    log_available = False
+    try:
+        if primary_log.is_file() and primary_log.stat().st_size > 0:
+            log_available = True
+            log_file = str(primary_log)
+    except OSError:
+        pass
+    if not log_available and any(str(value).strip() for value in captured_outputs.values()):
+        log_available = True
+    pipeline_meta.log_available = log_available
+    pipeline_meta.log_file = log_file
+    pipeline_meta.diagnostics_complete = log_available and not parse_result.parse_failures
+    usable_fls = find_usable_fls(auxdir_path, jobname)
+    if usable_fls is not None:
+        pipeline_meta.fls_file = str(usable_fls)
+        fls_report = inspect_fls(usable_fls)
+        pipeline_meta.fls_missing_inputs = fls_report.missing_inputs
+        pipeline_meta.fls_missing_outputs = fls_report.missing_outputs
 
-    ref_report, refs_ms = _track_references(auxdir_path, jobname, ref_tracker_translate_fn)
-    pipeline_meta.refs_ms = refs_ms
+    if include_references:
+        ref_report, refs_ms = _track_references(auxdir_path, jobname, ref_tracker_translate_fn)
+        pipeline_meta.refs_ms = refs_ms
+        pipeline_meta.references_tracked = True
+    else:
+        ref_report = ReferencesReport()
+        pipeline_meta.refs_ms = 0
+        pipeline_meta.references_tracked = False
 
     ignore_result = _apply_ignore_stage(
-        parse_result.tool_reports,
+        tool_reports,
         ignore_specs,
         list(ignore_patterns),
         language,

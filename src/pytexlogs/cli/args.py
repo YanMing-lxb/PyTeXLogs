@@ -31,7 +31,7 @@ __all__ = [
 ]
 
 #: 已注册的子命令名。裸路径规范化时，首个位置 token 命中这些名字就不插入 check。
-_SUBCMDS = frozenset({"check", "summary", "export", "explain", "cache", "doctor"})
+_SUBCMDS = frozenset({"check", "summary", "export", "explain", "cache", "doctor", "diff"})
 
 #: 顶层需要取值的选项。规范化扫描时不能把它们后面那个 token 当成位置参数。
 _OPTIONS_WITH_VALUE = frozenset(
@@ -45,11 +45,15 @@ _OPTIONS_WITH_VALUE = frozenset(
         "--jobname",
         "--editor",
         "--max-entries",
+        "--top-boxes",
+        "--min-box-pt",
         "--width",
+        "--color",
         "--baseline",
         "--write-report",
         "--completion",
         "--config",
+        "--sarif-rule-style",
     }
 )
 
@@ -205,6 +209,13 @@ def _add_common_args(
         help="输出格式：text/json/csv/sarif（默认 text）",
     )
     parser.add_argument(
+        "--sarif-rule-style",
+        dest="sarif_rule_style",
+        choices=("rule", "level"),
+        default=(argparse.SUPPRESS if suppress else "rule"),
+        help="SARIF ruleId 用稳定诊断 ID（rule，默认）还是旧 pytexlogs/{level}（level）",
+    )
+    parser.add_argument(
         "--output",
         "-o",
         type=Path,
@@ -262,11 +273,38 @@ def _add_common_args(
             help="文本摘要每个分组最多展示 N 条（默认 10，0 表示不限制）",
         )
         parser.add_argument(
+            "--top-boxes",
+            type=int,
+            default=(argparse.SUPPRESS if suppress else None),
+            help="摘要末尾列出最宽的 N 个 Overfull 盒子（默认 5，0 关闭；需 --severity info/all）",
+        )
+        parser.add_argument(
+            "--min-box-pt",
+            type=float,
+            default=(argparse.SUPPRESS if suppress else 0.0),
+            metavar="PT",
+            help="最宽盒子排行只显示 magnitude >= PT 的条目（默认 0，不过滤）",
+        )
+        parser.add_argument(
+            "--context",
+            action="store_true",
+            default=(argparse.SUPPRESS if suppress else False),
+            help="在 ERROR 条目下折叠展示 Runaway argument? 等错误帧上下文",
+        )
+        parser.add_argument(
             "--width",
             type=int,
             default=(argparse.SUPPRESS if suppress else None),
             help="文本摘要版式宽度（默认 74；最小 40，供 PyTeXMK 按控制台宽度调整）",
         )
+    # export 的 text 输出同样会打印摘要，因此 --color 不能随 include_presentation
+    # 一起关闭；JSON/CSV/SARIF 与 --output 仍由 _should_use_color() 强制 plain。
+    parser.add_argument(
+        "--color",
+        choices=("auto", "always", "never"),
+        default=(argparse.SUPPRESS if suppress else "auto"),
+        help="文本摘要着色：auto（TTY 才上色）/ always / never（默认 auto）",
+    )
     # --no-hints 也影响 JSON 的 hints 字段，因此导出命令单独保留它。
     parser.add_argument(
         "--no-hints",
@@ -347,7 +385,7 @@ def _add_explain_args(parser: argparse.ArgumentParser) -> None:
 def _build_common_args(parser: argparse.ArgumentParser) -> None:
     """顶层只展示全局选项；其余历史公共选项仍接受但隐藏，避免帮助膨胀。"""
     _add_common_args(parser, suppress=False)
-    visible = {"lang", "config", "no_config"}
+    visible = {"lang", "config", "no_config", "color"}
     for action in parser._actions:
         if action.dest not in visible and action.dest not in {"help", "version", "completion"}:
             action.help = argparse.SUPPRESS
@@ -500,9 +538,45 @@ def build_parser() -> argparse.ArgumentParser:
         help="存在解析器异常（parse_exception）时也返回 1；默认只按条目错误返回",
     )
     p_check.add_argument(
+        "--fail-on-no-output",
+        action="store_true",
+        help="构建结局为 fatal/no_output/truncated（未产出 PDF 或日志不完整）时返回 1",
+    )
+    p_check.add_argument(
+        "--fail-on-missing-input",
+        action="store_true",
+        help="输入路径不存在时返回 1（默认只警告并跳过）",
+    )
+    p_check.add_argument(
+        "--fail-on-fls-missing",
+        action="store_true",
+        help="可用 .fls 中存在缺失的 INPUT/OUTPUT 时返回 1（默认只报告）",
+    )
+    p_check.add_argument(
         "--show-ignored",
         action="store_true",
         help="把被 ignore 规则过滤的条目统计输出到 stderr",
+    )
+    p_check.add_argument(
+        "--max-warnings",
+        type=int,
+        default=argparse.SUPPRESS,
+        metavar="N",
+        help="WARNING 超过 N 条时返回 1（ignore 之后计数，默认不限）",
+    )
+    p_check.add_argument(
+        "--max-rule",
+        action="append",
+        default=argparse.SUPPRESS,
+        metavar="RULE=N",
+        help="指定规则超过 N 条时返回 1，可重复（如 --max-rule overfull_hbox=0）",
+    )
+    p_check.add_argument(
+        "--max-non-error",
+        type=int,
+        default=argparse.SUPPRESS,
+        metavar="N",
+        help="所有非 ERROR 条目（WARNING/Info 等）超过 N 条时返回 1（默认不限）",
     )
     p_summary = sub.add_parser("summary", help="仅打印摘要（不返回 error exitcode）", parents=[common_parent])
     _add_positional(p_summary)
@@ -541,4 +615,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--probe", action="store_true", help="运行找到的 TeX 工具 --version（5 秒超时）")
     p_doctor.add_argument("--strict", action="store_true", help="关键项缺失时返回 2")
     p_doctor.add_argument("--json", action="store_true", help="输出 JSON")
+
+    p_diff = sub.add_parser("diff", help="比较两份 JSON 报告：新增 / 修复 / 持续")
+    p_diff.add_argument("old", help="旧报告（--write-report 产物）")
+    p_diff.add_argument("new", help="新报告（--write-report 产物）")
+    p_diff.add_argument("--format", choices=("text", "json"), default="text", help="输出格式（默认 text）")
+    p_diff.add_argument("--lang", choices=("zh", "en"), default=argparse.SUPPRESS, help="输出语言（默认跟随配置/环境）")
+    p_diff.add_argument(
+        "--fail-on-regression",
+        action="store_true",
+        help="存在新增 ERROR 条目时返回 1（适合 CI 盯回归）",
+    )
+    p_diff.add_argument("--output", type=Path, help="把结果写入文件而不是 stdout")
     return parser

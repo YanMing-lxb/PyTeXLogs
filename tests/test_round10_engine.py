@@ -22,7 +22,7 @@ def test_default_report_written_to_cwd_when_auxdir_is_ephemeral(
         write_report_file=True,
     )
 
-    report_path = Path(report.custom_fields["_report_path"])
+    report_path = Path(report.report_write.path or "")
     try:
         assert report_path.exists()
         assert report_path.parent.resolve() == tmp_path.resolve()
@@ -39,7 +39,7 @@ def test_default_report_written_to_auxdir_when_auxdir_is_real(tmp_path: Path) ->
 
     report = run_pipeline(auxdir=tmp_path, print_terminal=False, write_report_file=True)
 
-    report_path = Path(report.custom_fields["_report_path"])
+    report_path = Path(report.report_write.path or "")
     try:
         assert report_path == tmp_path / "main.pytexmk-report.json"
         assert report_path.exists()
@@ -48,7 +48,7 @@ def test_default_report_written_to_auxdir_when_auxdir_is_real(tmp_path: Path) ->
 
 
 def test_report_write_failure_still_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """显式 report_path 写入失败时仍走 ``_report_write_error``。"""
+    """显式 report_path 写入失败时通过 ``report.report_write`` 暴露原因。"""
     monkeypatch.chdir(tmp_path)
     blocker = tmp_path / "blocker"
     blocker.write_text("x", encoding="utf-8")
@@ -61,7 +61,7 @@ def test_report_write_failure_still_reported(tmp_path: Path, monkeypatch: pytest
     )
 
     assert "_report_path" not in report.custom_fields
-    assert report.custom_fields["_report_write_error"]
+    assert report.report_write.error
 
 
 def test_entry_to_report_tolerates_dirty_line() -> None:

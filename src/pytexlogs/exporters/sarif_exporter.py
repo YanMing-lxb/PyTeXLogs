@@ -48,6 +48,7 @@ def to_sarif(
     min_level: LogLevel | None = None,
     include_hints: bool = True,
     language: str | None = None,
+    rule_id_style: str = "rule",
 ) -> dict[str, Any]:
     """将三种输入导出为 SARIF v2.1.0 子集 dict。
 
@@ -56,7 +57,15 @@ def to_sarif(
 
     ``language`` 为可选提示语言：``"en"`` 时 hint 的 ``text`` 取英文说明
     （缺失回退中文），``None``/其他值保持默认中文；``text_en`` 仍保留。
+
+    ``rule_id_style`` 控制 ``ruleId``：``"rule"``（默认）优先用条目的稳定
+    诊断 ID（如 ``pytexlogs/overfull_hbox``），让 Code Scanning 能按问题类型
+    分组与豁免；``"level"`` 保留 0.6.5 之前 ``pytexlogs/{level}`` 的旧语义，
+    供尚未迁移的外部消费者过渡。
     """
+    if rule_id_style not in {"rule", "level"}:
+        raise ValueError(f"rule_id_style 只能是 'rule' 或 'level'，收到 {rule_id_style!r}")
+
     obj = filter_by_level(obj, min_level)
     flat = _flatten_to_entries(obj)
     cwd = Path.cwd()
@@ -70,18 +79,25 @@ def to_sarif(
         if not isinstance(entry, LogEntry):
             continue
 
-        rule_id = f"pytexlogs/{entry.level.value}"
+        raw_rule_id = getattr(entry, "rule_id", None) if rule_id_style == "rule" else None
+        suffix = raw_rule_id or entry.level.value
+        rule_id = f"pytexlogs/{suffix}"
         text = entry.text or "(empty)"
         if rule_id not in rules:
             rules[rule_id] = {
                 "id": rule_id,
-                "name": entry.level.value,
-                "shortDescription": {"text": f"PyTeXLogs {entry.level.value} entry"},
+                "name": suffix,
+                "shortDescription": {"text": suffix.replace("_", " ")},
                 "defaultConfiguration": {"level": _LEVEL_TO_SARIF.get(entry.level, "note")},
+                "properties": {"tags": [_category or "log"]},
             }
 
         file_uri = _as_uri(entry.file or "", cwd)
         start_line = max(1, entry.line or 1)
+        region: dict[str, Any] = {"startLine": start_line}
+        end_line = getattr(entry, "line_end", None)
+        if isinstance(end_line, int) and end_line > start_line:
+            region["endLine"] = end_line
         # 指纹不含行号：同一文件、同一条消息在正文插入几行后仍应被平台
         # 视为同一个问题，而不是新增告警。行号只放在 region.startLine。
         fingerprint = hashlib.sha1(f"{file_uri}|{' '.join(text.split())}".encode()).hexdigest()
@@ -94,7 +110,7 @@ def to_sarif(
                 {
                     "physicalLocation": {
                         "artifactLocation": {"uri": file_uri},
-                        "region": {"startLine": start_line},
+                        "region": region,
                     }
                 }
             ],

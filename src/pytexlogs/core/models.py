@@ -1,6 +1,7 @@
 """PyTeXLogs 核心数据模型：日志等级、条目、解析结果、报告结构与工具结果。"""
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -55,6 +56,17 @@ class LogEntry:
     line: int
     text: str
     error_pos_text: str = ""
+    #: 稳定诊断 ID（如 ``overfull_hbox``）；解析器能结构化判定时直接给，
+    #: 否则留给报告层用 hints 规则回退填充。
+    rule_id: str | None = None
+    #: 段落型条目的行范围终点（``lines 10--14`` 的 14）；无范围时为 None。
+    line_end: int | None = None
+    #: ``\output`` 活跃期消息附带的页号；只有数字页号才记录。
+    page: int | None = None
+    #: 结构化数值（坏盒子：``kind`` / ``magnitude_pt`` / ``badness``）。
+    metrics: dict[str, Any] | None = None
+    #: 错误帧上下文（``Runaway argument?`` / ``<argument>`` / ``See the ...``）。
+    context: str | None = None
 
 
 class _EntryHolder:
@@ -220,7 +232,10 @@ class BaseLogParser(ABC):
 
 #: 报告 JSON 的 schema 版本（与状态文件 ``SCHEMA_VERSION`` 相互独立，各管一条版本轴）。
 #: 单点定义，写盘与回读都从这里取，避免"写 1、读 1"两处字面量漂移。
-REPORT_SCHEMA_VERSION = 1
+#: 2：新增 ``pipeline.outcome``（旧报告回读为 ``unknown``，不破坏兼容）。
+#: 3：新增构建诊断（``outcome_detail`` / ``log_available`` / ``log_file`` 等）与
+#: 公开的 ``report_write`` 写盘结果；旧报告回读仍走默认值，不破坏兼容。
+REPORT_SCHEMA_VERSION = 3
 
 #: 报告层条目等级的可比较类型（兼容枚举与纯字符串两种来源）。
 ReportLevelLike = LogLevel | str
@@ -255,6 +270,12 @@ class ReportEntry:
     line: int | None = None
     text: str = ""
     error_pos_text: str | None = None
+    #: 稳定诊断 ID：SARIF ruleId、baseline 匹配、``--max-rule`` 都按它聚合。
+    rule_id: str | None = None
+    line_end: int | None = None
+    page: int | None = None
+    metrics: dict[str, Any] | None = None
+    context: str | None = None
 
     @classmethod
     def from_log_entry(cls, entry: LogEntry) -> ReportEntry:
@@ -274,7 +295,46 @@ class ReportEntry:
             line=line,
             text=getattr(entry, "text", "") or "",
             error_pos_text=getattr(entry, "error_pos_text", None) or None,
+            rule_id=getattr(entry, "rule_id", None) or None,
+            line_end=getattr(entry, "line_end", None),
+            page=getattr(entry, "page", None),
+            metrics=dict(getattr(entry, "metrics", None) or {}) or None,
+            context=getattr(entry, "context", None) or None,
         )
+
+    def to_log_entry(self) -> LogEntry:
+        """还原为运行时 ``LogEntry``，并保留全部结构化字段。
+
+        这是 PyTeXMK 等消费方替代手写 ``LogEntry(...)`` 的入口；不要在这里
+        重新推断 ``rule_id`` 或丢弃 ``metrics/context``。
+        """
+        return LogEntry(
+            level=level_from_value(self.level),
+            file=self.file or "",
+            line=self.line if self.line is not None else 0,
+            text=self.text,
+            error_pos_text=self.error_pos_text or "",
+            rule_id=self.rule_id,
+            line_end=self.line_end,
+            page=self.page,
+            metrics=dict(self.metrics) if self.metrics else None,
+            context=self.context,
+        )
+
+
+def _fill_report_rule_ids(entries: list[ReportEntry], tool_name: str) -> None:
+    """补齐报告条目的稳定规则 ID；结构化识别优先于 hints 文本回退。"""
+    if not entries:
+        return
+    from ..hints import rule_id_for_entry_text
+
+    for entry in entries:
+        if not entry.rule_id:
+            entry.rule_id = rule_id_for_entry_text(
+                entry.text,
+                entry.error_pos_text or "",
+                tool_name,
+            )
 
 
 @dataclass(slots=True)
@@ -292,6 +352,25 @@ class ToolResultReport:
     entries: list[ReportEntry] = field(default_factory=list)
     stats: dict[str, Any] = field(default_factory=dict)
     parse_exception: dict[str, str] | None = None
+    #: 递归/批量输入下该结果所属的 jobname 与目录；单文件输入也填，
+    #: 顶层报告的 jobname/auxdir 保持旧语义（第一个输入）。
+    jobname: str = ""
+    auxdir: str = ""
+    #: 该 job 的构建结局与可用 ``.fls``；单文件输入保持 unknown / 空。
+    outcome: str = "unknown"
+    fls_file: str = ""
+
+    def to_parsed_log(self, entries: Sequence[ReportEntry] | None = None) -> ParsedLog:
+        """还原为 ``ParsedLog``；可选只转换调用方筛选后的条目子集。"""
+        source_entries = self.entries if entries is None else list(entries)
+        return ParsedLog(
+            entries=[entry.to_log_entry() for entry in source_entries],
+            source_path=self.source_path or "",
+            tool_name=self.tool_name,
+            category=self.category,
+            importance=self.importance,  # type: ignore[arg-type]  # 报告层按同一 Literal 约束
+            stats=dict(self.stats),
+        )
 
     def by_level(self, level: ReportLevelLike) -> list[ReportEntry]:
         """按等级筛选条目（枚举或字符串均可）。"""
@@ -323,6 +402,7 @@ class ToolResultReport:
         **唯一**的转换点，0.5 的 CLI 里原本还另抄了一份。
         """
         entries = [ReportEntry.from_log_entry(e) for e in parsed.entries]
+        _fill_report_rule_ids(entries, parsed.tool_name)
         error_count = sum(1 for e in entries if e.level == LogLevel.ERROR.value)
         warning_count = sum(1 for e in entries if e.level == LogLevel.WARNING.value)
         importance: str = "high" if error_count else "medium" if warning_count else parsed.importance
@@ -350,6 +430,16 @@ class ToolResultReport:
 
 
 @dataclass(slots=True)
+class ParseFailure:
+    """一个解析/读取失败的步骤；用于 ``diagnostics_complete`` 的汇总。"""
+
+    step: str
+    error_type: str
+    message: str
+    log_file: str = ""
+
+
+@dataclass(slots=True)
 class PipelineMeta:
     """流水线执行元数据。"""
 
@@ -362,12 +452,35 @@ class PipelineMeta:
     parse_ms: int = 0
     #: 引用跟踪（aux/bcf + 缓存 diff）
     refs_ms: int = 0
+    #: 本次是否执行引用跟踪；``include_references=False`` 时为 False。
+    references_tracked: bool = True
     #: 终端汇总渲染（``print_summary``）
     render_ms: int = 0
     #: 未产生结果的 step → 原因（unregistered/no_log/consumed/duplicate/read_error/no_result）
     skipped_reasons: dict[str, str] = field(default_factory=dict)
     #: 解析器抛异常的 step（与 ``parse_exception`` 报告条目对应）
     errored_steps: list[str] = field(default_factory=list)
+    #: 构建结局（compile 类日志汇总）：ok/fatal/no_output/truncated/unknown
+    outcome: Literal["ok", "fatal", "no_output", "truncated", "unknown"] = "unknown"
+    #: 各 step 的执行状态（ok / failed / skipped），由调用方（PyTeXMK）注入。
+    step_status: dict[str, str] = field(default_factory=dict)
+    #: 退出码非零的 step 名；即使没有日志也会生成 ``tool_failed`` 条目。
+    failed_steps: list[str] = field(default_factory=list)
+    #: 本次构建可用的 ``.fls`` 记录文件（``-recorder``）；无/过期时为空。
+    fls_file: str = ""
+    #: ``.fls`` 中当前已不存在的 INPUT/OUTPUT（只报告，不自动判失败）。
+    fls_missing_inputs: list[str] = field(default_factory=list)
+    fls_missing_outputs: list[str] = field(default_factory=list)
+    #: 主日志是否存在且非空；旧报告加载后为 None（未知）。
+    log_available: bool | None = None
+    #: 主日志路径（存在时）。
+    log_file: str = ""
+    #: 是否所有诊断步骤都完成；无日志或解析/读取失败时为 False。
+    diagnostics_complete: bool | None = None
+    #: 解析/读取失败的步骤明细。
+    parse_failures: list[ParseFailure] = field(default_factory=list)
+    #: 构建结局的原始证据行（如 Output written / Fatal error），不做本地化。
+    outcome_detail: str = ""
 
 
 @dataclass(slots=True)
@@ -399,6 +512,20 @@ class ConfigIgnoredReport:
 
 
 @dataclass(slots=True)
+class ReportWriteResult:
+    """报告写盘结果；替代旧的 ``custom_fields`` 私有键。"""
+
+    attempted: bool = False
+    path: str | None = None
+    error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        """是否确实写盘成功。"""
+        return self.attempted and self.path is not None and self.error is None
+
+
+@dataclass(slots=True)
 class ParsedPipelineReport:
     """顶层流水线解析报告。"""
 
@@ -414,6 +541,11 @@ class ParsedPipelineReport:
     references: ReferencesReport = field(default_factory=ReferencesReport)
     config_ignored: ConfigIgnoredReport = field(default_factory=ConfigIgnoredReport)
     custom_fields: dict[str, Any] = field(default_factory=dict)
+    report_write: ReportWriteResult = field(default_factory=ReportWriteResult)
+
+    def to_parsed_logs(self) -> list[ParsedLog]:
+        """把 ``tool_results`` 无损还原成 ``print_summary`` 可消费的列表。"""
+        return [tool.to_parsed_log() for tool in self.tool_results]
 
 
 # --- 工具结果模型 ---
@@ -447,6 +579,7 @@ class ToolResult(_EntryHolder):
     def to_report(self) -> ToolResultReport:
         """把运行时结果折成报告模型（统一转换点，替代各处手写的字典转换）。"""
         entries = [ReportEntry.from_log_entry(entry) for entry in self.entries]
+        _fill_report_rule_ids(entries, self.tool_name)
         stats = {"entries_count": self.stats.entries_count, **self.stats.stats}
         from .stats import recompute_stats
 

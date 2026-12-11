@@ -99,6 +99,25 @@ def test_bare_path_with_open_dry_run(main_log: Path) -> None:
     assert "[dry-run open]" in err
 
 
+def test_bare_path_with_value_options(main_log: Path) -> None:
+    """新增的取值选项放在裸路径前也必须跳过其值，不能把值当路径。"""
+    rc, out, err = _run(
+        [
+            "--top-boxes",
+            "3",
+            "--min-box-pt",
+            ".5",
+            "--sarif-rule-style",
+            "rule",
+            "--severity",
+            "all",
+            str(main_log),
+        ]
+    )
+    assert rc == 1, err
+    assert "Undefined control sequence" in out
+
+
 def test_parse_failure_visible_in_text(parse_failure: None) -> None:
     """text：解析失败必须出现在 stdout，不能谎称是 baseline/severity 过滤为空。"""
     rc, out, _err = _run(["check", "broken.log", "--lang", "zh"])

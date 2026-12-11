@@ -34,14 +34,32 @@ def test_second_parse_hits_cache_and_matches(log_copy: Path) -> None:
     files = _cache_files()
     assert files, "首次解析应写入缓存"
     second = parse_log_file(log_copy)
-    assert [(e.level, e.file, e.line, e.text, e.error_pos_text) for e in first.entries] == [
-        (e.level, e.file, e.line, e.text, e.error_pos_text) for e in second.entries
-    ]
+    assert first.entries == second.entries
     assert first.stats == second.stats
     assert first.tool_name == second.tool_name
     assert first.source_path == second.source_path == str(log_copy)
     # 缓存不保存 raw_text，命中后仍从文件读取，语义保持一致。
     assert second.raw_text == first.raw_text
+
+
+def test_cache_preserves_new_structured_entry_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """缓存命中不能丢掉 rule_id / line_end / page / metrics / context。"""
+    path = tmp_path / "main.log"
+    path.write_text(
+        "Overfull \\hbox (12.5pt too wide) in paragraph at lines 10--12\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PYTEXLOGS_CACHE_MIN_KB", "0")
+    parse_cache.clear_cache()
+
+    first = parse_log_file(path)
+    second = parse_log_file(path)
+
+    assert first.entries
+    assert first.entries == second.entries
+    assert second.entries[0].rule_id == "overfull_hbox"
+    assert second.entries[0].line_end == 12
+    assert second.entries[0].metrics == {"kind": "hbox", "magnitude_pt": 12.5}
 
 
 def test_cache_hit_keeps_crlf_raw_text_semantics(tmp_path: Path) -> None:
