@@ -99,6 +99,16 @@ _error_context_re = re.compile(r"^l\.(?P<line>\d+)\s(?P<text>.*)$")
 #: 括号为止，路径段在入栈前再 strip。旧版 ``\S*`` 会在第一个空格处截断路径。
 file_stack_open_re = re.compile(r"(?<![^\s])\(([^()\n]+)")
 
+#: 文件栈项里可识别的日志后缀，供 ``_stack_path_is_file`` 与折行判定共用。
+_STACK_FILE_SUFFIX = (
+    r"tex|sty|cls|aux|fd|cfg|def|ldf|clo|bbl|blg|idx|ind|gls|glo|"
+    r"acr|nls|nlo|toc|lof|lot|out|log|ist|alg|slg|dvi|pdf|ps|eps"
+)
+#: 栈项里出现过任意已知后缀即视为路径（``search``）；
+_STACK_FILE_HINT_RE = re.compile(rf"\.(?:{_STACK_FILE_SUFFIX})\b")
+#: 栈项**以**已知后缀结尾即视为完整文件名（``match``），据此判定是否被折断。
+_STACK_FILE_TAIL_RE = re.compile(rf"\.(?:{_STACK_FILE_SUFFIX})$", re.IGNORECASE)
+
 pages_output_re = re.compile(r"Output written on .*\((\d+) page")
 
 class_warning_info_re = re.compile(r"^Class (\S+) Warning:\s+(.*?)(?: +on input line (\d+))?\.?$")
@@ -317,6 +327,84 @@ class LatexLogParser(BaseLogParser):
         # utf-8-sig 兜底不生效，这里在解析前统一去 BOM 与 CRLF，避免首行锚定漏匹配。
         return log_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "")
 
+    #: 折行栈项拼接的长度上限。正常路径远小于此，超过说明是脏数据而非折行。
+    _WRAPPED_STACK_MAX = 512
+
+    def _join_wrapped_stack_paths(self, log_text: str) -> str:
+        """把被 ``max_print_line`` 折断的文件栈项路径粘回一行。
+
+        TeX 在 ``max_print_line``（默认 79 列）处强制换行，长绝对路径会在字符
+        中间断开。旧实现里 ``file_stack_open_re`` 只能吃到前半段，于是条目定位
+        指向一个并不存在的路径（例如 ``C:\\...\\agent_mode\\works``），编辑器跳转、
+        SARIF 的 URI 与 diff 的文件聚合全部失效。
+
+        只处理同时满足下列条件的行，其余原样保留：
+        该行**最后一个** ``(`` 之后没有 ``)``、行尾不是空白（TeX 折行必断在字符
+        中间）、且括号内首段确实像文件路径（复用 ``_stack_path_is_file``）却又缺
+        完整后缀（补 ``_STACK_FILE_TAIL_RE``）。行首可能是 ``) (``，判断只看路径段。
+        """
+        lines = log_text.split("\n")
+        out: list[str] = []
+        total = len(lines)
+        index = 0
+        while index < total:
+            line = lines[index]
+            if not self._wrapped_stack_start(line) or index + 1 >= total:
+                out.append(line)
+                index += 1
+                continue
+            # 路径从该行最后一个 ``(`` 开始；行内更早的 ``)``（``) (C:\...``）与
+            # 路径无关，不能用它判断是否已闭合。
+            open_at = line.rfind("(")
+            joined = line
+            index += 1
+            while index < total:
+                nxt = lines[index]
+                if not self._wrapped_stack_continuation(nxt):
+                    break
+                joined = _join_wrapped_parts([joined, nxt])
+                index += 1
+                tail = joined[open_at:]
+                if ")" in tail or len(tail) > self._WRAPPED_STACK_MAX:
+                    break
+                # 末尾已是完整文件名就停：否则会把紧随其后的 ``File: ...`` 一类
+                # 正常输出粘进路径。
+                if _STACK_FILE_TAIL_RE.search(tail):
+                    break
+            out.append(joined)
+        return "\n".join(out)
+
+    @classmethod
+    def _wrapped_stack_start(cls, line: str) -> bool:
+        """该行是否是一个被折断的文件栈项开头（见 ``_join_wrapped_stack_paths``）。
+
+        栈项不只在行首：TeX 常写 ``) (C:\\...\\main.aux``，括号出现在行中间。
+        因此取该行**最后一个** ``(`` 判断——它之后若还有 ``)`` 说明这一项已闭合，
+        行尾没有闭合才可能是被 max_print_line 折断的残行。
+        """
+        if line != line.rstrip():
+            return False
+        last: re.Match[str] | None = None
+        for match in file_stack_open_re.finditer(line):
+            last = match
+        if last is None:
+            return False
+        if ")" in line[last.start() :]:
+            return False
+        path = last.group(1).strip()
+        if not cls._stack_path_is_file(path):
+            return False
+        # 已被折断的前段必然缺文件名后缀；完整后缀说明本行只是普通栈项，
+        # 紧跟其后的正文不能被并进路径（``(./chapter.tex`` + ``Some text with ) ...``）。
+        return not _STACK_FILE_TAIL_RE.search(path)
+
+    @staticmethod
+    def _wrapped_stack_continuation(line: str) -> bool:
+        """该行是否能作为折行栈项的续接段：不缩进、不新开括号、不是条目起始行。"""
+        if not line or line[0] in " \t(!":
+            return False
+        return not line.startswith(_ENTRY_START_PREFIXES)
+
     def parse(self, log_text: str, root_file: str | None = None) -> ParsedLog:
         """解析 LaTeX .log 文本并返回 ParsedLog。"""
         if root_file:
@@ -325,6 +413,11 @@ class LatexLogParser(BaseLogParser):
             self.root_file = "main.tex"
 
         log_text = self._normalize_raw_text(log_text)
+        # 检测与 raw_text 都基于规范化原文；粘合只服务于逐行解析，避免 raw_text
+        # 在缓存命中（重新读文件）与冷解析之间出现逐字差异。
+        normalized_text = log_text
+        # 长路径被 max_print_line 折断时，先粘回完整路径再逐行解析。
+        log_text = self._join_wrapped_stack_paths(log_text)
 
         # root 目录只在 parse 开头算一次，避免每次取当前文件都重建 pathlib 对象。
         self._root_dir = str(Path(self.root_file).parent)
@@ -352,12 +445,12 @@ class LatexLogParser(BaseLogParser):
             self._missing_char_buffer = []
 
         pages_output = 0
-        m = pages_output_re.search(log_text)
+        m = pages_output_re.search(normalized_text)
         if m:
             pages_output = int(m.group(1))
 
-        build_outcome = _detect_build_outcome(log_text, pages_output)
-        build_outcome_detail = _detect_build_outcome_detail(log_text, build_outcome)
+        build_outcome = _detect_build_outcome(normalized_text, pages_output)
+        build_outcome_detail = _detect_build_outcome_detail(normalized_text, build_outcome)
 
         # 单次遍历统计各等级条数：比两次 sum(生成器) 少扫一遍列表。
         level_counts: dict[LogLevel, int] = {}
@@ -378,7 +471,7 @@ class LatexLogParser(BaseLogParser):
 
         return ParsedLog(
             entries=self.build_log[:],
-            raw_text=log_text,
+            raw_text=normalized_text,
             tool_name="latex",
             category="compile",
             importance="high",
@@ -931,13 +1024,7 @@ class LatexLogParser(BaseLogParser):
         """栈项分组内容是否像文件路径：含分隔符、``./``/``../`` 或已知日志后缀。"""
         if "/" in path or "\\" in path or path.startswith(("./", "../")):
             return True
-        return bool(
-            re.search(
-                r"\.(?:tex|sty|cls|aux|fd|cfg|def|ldf|clo|bbl|blg|idx|ind|gls|glo|"
-                r"acr|nls|nlo|toc|lof|lot|out|log|ist|alg|slg|dvi|pdf|ps|eps)\b",
-                path,
-            )
-        )
+        return bool(_STACK_FILE_HINT_RE.search(path))
 
     @classmethod
     def _is_stack_line(cls, line: str) -> bool:
