@@ -63,29 +63,9 @@ Warning--I couldn't open database file references.bib
             print_terminal=False,
         )
 
-        from .core.models import LogEntry, ParsedLog, level_from_value
-
-        parsed_logs_list: list[ParsedLog] = []
-        for r in results.tool_results:
-            pl = ParsedLog(
-                entries=[
-                    LogEntry(
-                        level=level_from_value(e.level),
-                        file=e.file or "",
-                        line=e.line or 0,
-                        text=e.text or "",
-                        error_pos_text=e.error_pos_text or "",
-                    )
-                    for e in r.entries
-                ],
-                raw_text="",
-                source_path=r.source_path or "",
-                tool_name=r.tool_name,
-                category=r.category,
-                importance=r.importance,
-                stats=dict(r.stats),
-            )
-            parsed_logs_list.append(pl)
+        # 0.6.5 起走报告层无损还原入口：rule_id / metrics / context 等结构化字段
+        # 都会保留；不再手写 LogEntry / ParsedLog 构造（手写会丢掉这些字段）。
+        parsed_logs_list = results.to_parsed_logs()
 
         print_summary(parsed_logs_list, use_logger=False, non_quiet=True, width=width)
 

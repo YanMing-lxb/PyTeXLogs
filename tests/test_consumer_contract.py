@@ -96,3 +96,11 @@ def test_pipeline_report_to_parsed_logs_preserves_tools() -> None:
     assert len(restored) == 1
     assert restored[0].tool_name == tool.tool_name
     assert any(entry.rule_id for entry in restored[0].entries)
+    # pipeline 级无损还原必须保留全部结构化字段（回归 demo 手写重建丢
+    # rule_id / metrics / context 的同类问题）。
+    for original, back in zip(parsed.entries, restored[0].entries, strict=True):
+        assert back.rule_id == original.rule_id
+        assert back.line_end == original.line_end
+        assert back.page == original.page
+        assert back.metrics == original.metrics
+        assert back.context == original.context

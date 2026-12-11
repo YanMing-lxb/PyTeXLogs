@@ -1,5 +1,14 @@
 # Changelog
 
+## 草稿（待发布）
+
+> 尚未并入版本条目的工作记录；正式发版前再归入对应小节。
+
+- **测试**：pipeline 级 `to_parsed_logs()` 往返补逐字段断言，覆盖 `rule_id` / `line_end` /
+  `page` / `metrics` / `context` 保真，防止消费方退回手写重建丢字段。
+- **工程**：恢复被会话镜像变量改写的 `uv.lock`（索引对齐 `pyproject.toml` 清华源），
+  `uv lock --locked` 一致性校验通过。
+
 ## v0.6.5 - 2026-12-11
 
 > 0.6.4 之后的收尾版本：完成 F-01～F-26 的契约修复、结构收敛、缓存试点与发布验收；
@@ -38,6 +47,8 @@
   stdin 不再写成 `<stdin>` 日志路径，CLI 报告显式标记 `references_tracked=False`。
 - **报告转换统一补 `rule_id`**：`ToolResult.to_report()` 也走「结构化优先、hints 回退」，
   与 `from_parsed_log` / pipeline 转换保持一致。
+- **内置演示走无损报告还原**：`run_demo()` 不再手写 `LogEntry` / `ParsedLog` 重建，改用
+  `ParsedPipelineReport.to_parsed_logs()`，与消费方契约一致，不再丢 `rule_id` / `metrics` / `context`。
 - **畸形基线降级为用法错误**：`--baseline` / `diff` 指向顶层为 JSON 数组或标量（非 object）的
   报告时，映射为可读用法错误并退出码 2，不再冒 Python 堆栈到顶层处理器。
 
