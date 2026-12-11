@@ -2,7 +2,7 @@
 
 **LaTeX 工具链日志解析库** · 零硬依赖 · 可嵌入任意 Python 工具链 · 同时提供 CLI 与公共 API
 
-PyTeXLogs v0.6.5 解析 LaTeX（pdflatex / xelatex / lualatex）、BibTeX、Biber、
+PyTeXLogs v0.6.6 解析 LaTeX（pdflatex / xelatex / lualatex）、BibTeX、Biber、
 Makeindex / xindy、Glossaries、Nomencl、PythonTeX、Minted、Asymptote 等工具的日志，
 产出结构化条目、可执行建议与 JSON / CSV / SARIF 报告。
 
@@ -128,7 +128,7 @@ pytexlogs diff build/last-report.json build/current-report.json --fail-on-regres
 # 从 stdin 读日志（UTF-16 BOM / ANSI 颜色码都能处理）
 cat build/main.log | pytexlogs check -
 
-# 管理解析缓存与环境体检
+# 管理解析缓存与环境体检（doctor 会显示当前生效的项目配置）
 pytexlogs cache info
 pytexlogs cache clear --yes
 pytexlogs doctor --json
@@ -154,6 +154,7 @@ fail_on = "error"
 baseline = "build/report.json"   # 相对配置文件所在目录
 max_warnings = 0                 # WARNING 超过 0 条即失败（ignore 之后计数）
 max_non_error = 20               # 所有非 ERROR 条目（WARNING/Info 等）预算
+max_entries = 10                 # 摘要里每类最多展示的条目数；0 表示不限制（--max-entries 覆盖）
 [max_rule]                       # 指定规则预算，可重复多条
 overfull_hbox = 3
 
@@ -186,6 +187,10 @@ pytexlogs check build/main.log --write-report build/last-report.json
 
 # 下一次只输出相对 baseline 新增/变化的条目
 pytexlogs check build/main.log --baseline build/last-report.json
+
+# baseline 若是 `export --format json` 的列表形状（没有 rule_id，只能按文本比对），
+# 默认在 stderr 提示；CI 里加 --strict-baseline 直接当用法错误（返回 2）
+pytexlogs check build/main.log --baseline export.json --strict-baseline
 
 # 解析器抛异常也返回 1（默认仍返回 0）
 pytexlogs check build/main.log --fail-on-parse-error
@@ -234,6 +239,11 @@ print(report.pipeline.parse_failures)
 ```python
 report = run_pipeline(jobname="main", auxdir="build", include_references=False)
 ```
+
+不指定 `report_path` 时，默认报告名为 `{jobname}.pytexmk-report.json`。这个名字
+沿袭自 PyTeXMK 集成时期（PyTeXMK 通过 `report.report_write.path` 动态读取路径，
+不依赖文件名）；独立使用时可用 `report_path=` 改成任意名字，例如
+`build/main.pytexlogs-report.json`。
 
 ### PyTeXMK 迁移要点（0.6.5）
 
@@ -337,7 +347,7 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 
 | 符号 | 用途 |
 |---|---|
-| `__version__` | 包版本号字符串（如 `"0.6.5"`） |
+| `__version__` | 包版本号字符串（如 `"0.6.6"`） |
 | `parse_log_file(path)` | 一行解析单个 .log / .blg / .ilg / .xlg 等文件（按后缀自动猜 parser）；`.bcf` 显式传入时由 Biber 提取 citekey 统计，不产生日志条目 |
 | `parse_log_text(text, engine="pdflatex")` | 一行解析字符串（captured_outputs / subprocess.stdout 场景） |
 | `parse_auxdir(jobname, auxdir, steps, captured_outputs)` | 一行扫描整个 LaTeX 辅助目录；`steps=None` 时自动并入 `captured_outputs` 的 key |
@@ -353,11 +363,12 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `detect_missing_package(text)` | 从日志文本中识别缺失的宏包/文档类名；识别不到返回 `None` |
 | `Hint` | 一条可执行建议：`text` / `text_en` / `commands` / `commands_en` / `kind` / `rule_id` / `brief` / `brief_en` |
 | `print_summary(results, ..., width=74)` | 终端友好的摘要打印；`show_info=True` 时含信息/排版/字体/图形/页面提示，`show_hints=True` 时含错误/警告汇总与可执行建议；`hint_style="brief"/"full"` 控制一行版或完整版；`show_footer=False` 可关闭统一页脚；`width` 可覆盖默认 74 列 |
-| `format_footer(has_errors=False)` | 返回统一「下一步」页脚文案；`has_errors=True` 时提示先修 ERROR |
+| `format_footer(has_errors=False, *, language=None)` | 返回统一「下一步」页脚文案；`has_errors=True` 时提示先修 ERROR；`language="zh"/"en"` 仅本次调用临时覆盖语言（不污染上下文），`None` 沿用当前上下文 |
 | `show_log_entries(entries, ..., width=74)` | 逐条日志条目可视化展示，支持 `ParsedLog` / `ToolResultReport` / `ReportEntry`；`width` 与 `print_summary` 一致 |
 | `format_editor_jumps(entries)` | 生成 `file:line: message` 的编辑器跳转列表 |
 | `log_editor_jumps(entries)` | 通过 logging 输出编辑器跳转列表 |
 | `set_summary_language(lang, translate_fn=None)` | 设置**当前上下文**的摘要语言（zh/en）或自定义翻译函数；线程/协程之间互不影响 |
+| `load_config(explicit=None, *, no_config=False, cwd=None, lang="zh")` | 发现并加载 `pytexlogs.toml` / `[tool.pytexlogs]`，返回 `Config`（`ignore` 为 `IgnoreSpec` 元组，可直接传 `run_pipeline(ignore_specs=...)`）；配置非法抛 `ConfigError`；`lang` 只影响错误/警告文案语言。集成方可用它把项目配置注入构建诊断，与独立 CLI 保持同一套过滤 |
 
 ### 2. 解析器管理器 / 自定义注册（Extension API）
 
@@ -475,6 +486,7 @@ jobs:
 ## 链接
 
 - [CHANGELOG.md](./CHANGELOG.md) · 版本变更记录
+- [API 调用指引](./docs/api-guide.md) · 把 pytexlogs 当库用：解析、pipeline、配置、基线、展示与导出
 - [规则参考手册](./docs/hints-reference.md) · 43 条规则的触发条件、工具作用域与误报边界
 - [代码修改手册](./docs/code-modification-playbook.md) · 公共 API、parser、状态存储与回归约定
 - 许可证：**GPL-3.0-or-later**（与 [LICENSE](./LICENSE) 文件一致）

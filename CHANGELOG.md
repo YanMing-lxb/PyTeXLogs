@@ -1,13 +1,78 @@
 # Changelog
 
-## 草稿（待发布）
+## v0.6.6 - 2026-12-11
 
-> 尚未并入版本条目的工作记录；正式发版前再归入对应小节。
+> 体验与集成优化：让 PyTeXMK 与独立 CLI 共用同一套项目配置与页脚文案，
+> 并修复折行路径、基线形状、配置可见性三类“静默失效”。
+
+### 测试与工程
 
 - **测试**：pipeline 级 `to_parsed_logs()` 往返补逐字段断言，覆盖 `rule_id` / `line_end` /
   `page` / `metrics` / `context` 保真，防止消费方退回手写重建丢字段。
 - **工程**：恢复被会话镜像变量改写的 `uv.lock`（索引对齐 `pyproject.toml` 清华源），
   `uv lock --locked` 一致性校验通过。
+
+### 体验与集成优化（UX 评审批次 1–3）
+
+- **公共 API 新增配置入口**：`Config` / `ConfigError` / `IgnoreSpec` / `load_config` 进入
+  顶层 `__all__`（惰性导出）。集成方（如 PyTeXMK）可把 `pytexlogs.toml` 的 ignore/lang/width
+  注入 `run_pipeline`，与独立 CLI 共用同一套项目过滤；`load_config` 新增 keyword-only
+  `lang="zh"`，只影响错误/警告文案语言，默认行为不变。
+- **`format_footer(language=...)`**：新增 keyword-only `language`，仅本次调用临时覆盖
+  语言并恢复上下文（含注入的 `translate_fn`）；集成方不必再自存一份英文页脚。
+- **`--open` 编辑器跳行**：VSCode 系（code/codium/cursor/windsurf）之外，Sublime
+  （`file:line`）、vim/emacs 系（`+line file`）、Notepad++（`-n<line> file`）也自动跳到
+  行号；无文件信息的 ERROR 条目跳过并在 stderr 说明，不再打开不存在的 `unknown.tex`。
+- **cwd 回退明示**：无有效输入回退扫描当前目录时打印提示；纯日志目录（如只有
+  `main.log` 的 `Build/`）也能被回退识别。
+- **目录模式多 job 提示**：同目录存在其它 job 的非空 `.log` 时，stderr 列出并提示
+  `--jobname`，不再静默忽略。
+- **`--top-boxes` 空转提示**：显式请求排行但当前 `--severity` 滤掉排版提示时，
+  stderr 提示需要 `--severity info/all`。
+- **`diff --fail-on-regression` help 对齐行为**：文案补全「构建结局退化 / 新增失败步骤」
+  两种触发条件（行为本身不变，README 早已写全）。
+- **i18n 收口**：`step_status` 失败条目文本按 `language` 出中/英（`rule_id="tool_failed"`
+  稳定，baseline 规则键不受影响；英文文本变化会影响旧文本键，迁移期以规则键为准）；
+  配置错误/警告按 `lang` 出中/英；engine 操作性 logger 警告统一英文。
+- **文档**：README 注明默认报告名 `{jobname}.pytexmk-report.json` 的由来与改名方式
+  （`report_path=`），公共 API 速查补 `load_config` 与 `format_footer(language=)`。
+- **测试**：新增 `tests/test_round11_ux.py`、`tests/test_round11_i18n.py`；全量
+  1030 passed / 7 skipped（基线 990 + 40）。
+
+### 折行路径、基线形状与配置可见性（UX 评审批次 A/B/C）
+
+- **折行文件路径还原**：TeX 在 `max_print_line`（默认 79 列）处硬折行，长绝对路径会断在
+  字符中间，旧实现只解析到前半段（例如 `C:\...\agent_mode\works`），编辑器跳转、SARIF
+  的 URI 与 diff 的文件聚合一并失效。解析前新增 `_join_wrapped_stack_paths` 粘合：
+  - 判定只看该行**最后一个** `(` 起的路径段（真实日志常写 `) (C:\...`，括号不在行首）；
+  - 路径段必须无 `)`、行尾无空白（TeX 折行必断在字符中间）、像路径且**缺**已知日志后缀；
+  - 续行不得缩进、不得以 `(`/`!` 开头、不得是条目起始行；拼接上限 512 字符，
+    拼到完整后缀即停（避免把紧随其后的 `File: ...` 吞进路径）；
+  - 公开正则 `file_stack_open_re` 未改，`raw_text` 仍保留规范化原文（缓存命中与冷解析
+    逐字一致）。
+- **基线形状不再静默退化**：`load_baseline_report` 新增 keyword-only `on_degraded` 回调，
+  命中 `export --format json` 列表形状（无 `rule_id`、只能按文本比对）时通知调用方；
+  `check --baseline` 与 `diff` 在 stderr 提示，`--strict-baseline` 直接返回 2 供 CI 拦截。
+  stdout 的 JSON/CSV/SARIF 不受污染。
+- **`doctor` 显示项目配置**：新增「项目配置」行（路径、ignore 条数、lang、width），
+  `--json` 增加 `config` 字段；配置写坏时该项显示错误而不中断体检，且不参与 `ok` 判定。
+- **配置新增 `max_entries`**：与 `--max-entries` 对应，未显式传参时生效；
+  `0` 与命令行同义表示不限制，负数报 `ConfigError`。
+- **`max_entries` 的 0/负数在四处统一**：`print_summary(max_entries=0)` 与
+  `summary_max_entries=0` 也按「不限制」处理（此前 0 会折叠成一条不显示），
+  命令行 `--max-entries` 负数改为报用法错误返回 2，与配置侧同口径。
+- **显式缩写参数不再被配置覆盖**：`--max-e 20` 这类 argparse 无歧义前缀此前不被
+  认作「显式传参」，会被配置文件的值静默盖掉；现在归一化到长选项名后再比对，
+  `--top-b 5` 的空转提示也同口径触发。
+- **新增 [API 调用指引](./docs/api-guide.md)**：解析、pipeline、配置注入、基线比对、
+  展示层复用、SARIF/CSV 导出与项目状态的签名与可运行示例，README 链接已补。
+- **`--completion` 补子命令**：四个 shell 均输出子命令名；bash 按子命令切换选项集，
+  fish 用 `__fish_seen_subcommand_from` 收窄到子命令独有选项。
+- **顶层 `--help` 退出码说明对齐实现**：补上 `explain` 未命中返回 1、`diff
+  --fail-on-regression` 检出回归返回 1、`--strict-baseline` 返回 2。
+- **测试**：新增 `tests/test_round12_wrapped_paths.py`、`tests/test_round12_baseline_shape.py`、
+  `tests/test_round12_batch_c.py`、`tests/test_round13_review_fixes.py`；全量
+  1087 passed / 7 skipped。
 
 ## v0.6.5 - 2026-12-11
 
