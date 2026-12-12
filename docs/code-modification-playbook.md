@@ -20,6 +20,17 @@
 - `rich` 只是可选增强（`pytexlogs[rich]`），不能变成硬依赖；终端渲染必须在
   `ImportError` 时可降级。
 
+### 显示层分层（`display/`）
+
+- `model.py`：`RenderLine` / `RenderSummary` / `LineKind` 纯数据结构，不 import rich、不打印。
+- `renderer.py`：`render_summary` 纯渲染器，分组、折行、截断、配色标记全部算成
+  `RenderLine`；不打印、不持有控制台、不存全局状态。
+- `sinks.py`：`ConsoleSink` / `PlainSink` / `LoggerSink` 与 `ColorPolicy`、
+  `build_default_console`；控制台由调用方注入或按策略当场创建，禁止模块级全局缓存。
+- `printer.py`：薄封装，只做「渲染 + 选 sink」；`format_summary_plain/markup` 转字符串。
+- `formatter.py`：翻译表、宽度/缩进常量、色板常量与纯测量函数；等级元数据不在此持有，
+  统一来自 `core/level_meta.py`。
+
 ## 2. 每次动手前的固定流程
 
 1. 读 `src/pytexlogs/__init__.py` 的架构注释和 `__all__`，确认改动是否在公共契约内。
@@ -62,6 +73,20 @@ tests/test_export_formats.py
 
 不要为了“统一命名”删除旧别名；需要弃用时先保留别名并写迁移说明。
 
+### 新增公共名字的登记纪律
+
+新增一个对外公共名字（函数 / 类 / 异常 / 常量）时，必须同时补齐下面三处，否则
+惰性导出会抛 ``AttributeError``、类型检查器与 IDE 补全看不到：
+
+1. 顶层 `src/pytexlogs/__init__.py` 的 ``__all__``；
+2. 同文件 ``_LAZY`` 映射（名字 → 子模块路径）；
+3. 同文件 ``TYPE_CHECKING`` 块里的类型导入。
+
+若名字由子包 `display/`（或其它子包）再导出，还要同步该子包自身的
+`__init__.py` import 与 `__all__`。新增后跑 `tests/test_api_aliases.py` 与
+`tests/test_065_lazy_display.py` 复核；异常类型（如 `ParseError`）与普通函数
+走同一套登记流程。
+
 ## 4. Parser 与解析结果
 
 - 每个 parser 的字段、等级映射、去重规则、错误/警告分类都属于**可观察输出**；改之前先看
@@ -98,6 +123,15 @@ tests/test_export_formats.py
 - `Path.replace` / `Path.open` / `Path()` 替换前确认异常类型、路径相对性与调用点类型。
 - `contextlib.suppress` 只能替换**相同异常类型**的 `try/except/pass`；不要顺手扩大捕获范围。
 - `extend` / 列表推导替换 `append` 循环时，必须保持元素顺序、过滤条件与求值副作用。
+
+### 正则编译纪律
+
+- 解析器 / hints 的固定正则一律在**模块级** `re.compile` 成常量，禁止在方法或热循环内
+  每次调用重编译。
+- 只有“每条用户配置规则一个”的正则（ignore spec、配置文件文本模式）在构造/校验时按需编译，
+  保留现状；不要把这类正则提到模块级。
+- hints 原始匹配结果由 `_hint_for_text_raw` 经 `@lru_cache` 缓存，缓存键含 `tool_name`；
+  改动匹配器时不要让返回的 `Hint` 携带每次调用都变的可变状态。
 - `Path.symlink_to` 的方向是 `link.symlink_to(target)`；测试在 Windows 上可能因权限跳过。
 
 ## 8. 验证命令

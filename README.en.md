@@ -54,12 +54,13 @@ uv tool install --python 3.15 pytexlogs
 ### 3.1 Parse a Single Log and Print Summary
 
 ```python
-from pytexlogs import parse_log_file, print_summary, set_summary_language
+from pytexlogs import format_summary_plain, parse_log_file, print_summary, set_summary_language
 
 set_summary_language("en")
 parsed = parse_log_file("tests/fixtures/sample.log")
 print(f"Errors: {len(parsed.errors)}, Warnings: {len(parsed.warnings)}")
-print_summary([parsed], use_logger=False, non_quiet=True)
+summary = print_summary([parsed], use_logger=False, non_quiet=True)
+print(format_summary_plain(summary))
 ```
 
 Output:
@@ -359,9 +360,12 @@ with `from pytexlogs import ...`:
 | `hint_for_entry(entry, ...)` | Produce a `Hint` for a `LogEntry` / `ReportEntry`-like entry; prefers the entry's own `rule_id` |
 | `detect_missing_package(text)` | Identify the missing package/class name from log text; `None` when not recognized |
 | `Hint` | One actionable suggestion: `text` / `text_en` / `commands` / `commands_en` / `kind` / `rule_id` / `brief` / `brief_en` |
-| `print_summary(results, ..., width=74)` | Terminal-friendly summary; `show_info=True` includes info/typesetting/font/graphics/page groups, and `show_hints=True` adds error/warning hints; `hint_style="brief"/"full"` controls the one-line or full version; `show_footer=False` removes the unified footer; `width` overrides the 74-column default |
+| `render_summary(records, ..., width=74)` | Pure renderer: grouping, wrapping, truncation and color markup are computed into a `RenderSummary`; it never prints or touches a console. Plain/markup lines can be asserted directly |
+| `print_summary(records, *, console=None, policy=AUTO, sink="auto", stream=None, ...)` | Calls `render_summary` and dispatches to a sink (`console` / `plain` / `logger` / `auto`); returns the `RenderSummary`. `show_info=True` includes info/typesetting/font/graphics/page groups, and `show_hints=True` adds error/warning hints; `hint_style="brief"/"full"` controls the one-line or full version; `show_footer=False` removes the unified footer; `width` overrides the 74-column default |
+| `format_summary_plain(summary)` / `format_summary_markup(summary)` / `format_summary_ansi(summary, *, color=True)` | Join all summary lines into plain text / a rich markup source string / an ANSI-colored string; falls back to plain text when `color=False` or rich is unavailable |
+| `ColorPolicy` / `build_default_console(policy, *, width=None, file=None)` | Color policy enum (`AUTO` / `ALWAYS` / `NEVER`); builds a Console sink on demand from policy + env + TTY, falling back to plain text when rich is missing; no module-global cache |
+| `ParseError` | Expected parse/deserialization failure (invalid baseline/report shape); a `ValueError` subclass, so existing `except ValueError` callers keep working; programming errors remain `TypeError` |
 | `format_footer(has_errors=False)` | Return the unified "next step" footer text; `has_errors=True` prompts to fix ERRORs first |
-| `show_log_entries(entries, ..., width=74)` | Visualize entries one by one; accepts `ParsedLog` / `ToolResultReport` / `ReportEntry`; `width` matches `print_summary` |
 | `format_editor_jumps(entries)` | Generate an editor jump list as `file:line: message` |
 | `log_editor_jumps(entries)` | Output the editor jump list via logging |
 | `set_summary_language(lang, translate_fn=None)` | Set the summary language for the current context (zh/en) or a custom translation function; isolated across threads/tasks |

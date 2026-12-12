@@ -14,11 +14,11 @@ from pytexlogs import (
     ToolResult,
     ToolResultReport,
     ToolResultStats,
+    format_summary_plain,
     parse_auxdir,
     parse_log_file,
     print_summary,
     run_pipeline,
-    show_log_entries,
     to_csv,
     to_json,
 )
@@ -138,7 +138,7 @@ def test_reference_summary_plain_keeps_labels() -> None:
     assert "(*) [参考文献] 引用 Top 5:" in text
 
 
-def test_show_log_entries_accepts_tool_results_and_mixed_lists() -> None:
+def test_print_summary_accepts_tool_results_and_mixed_lists() -> None:
     parsed = ParsedLog(
         entries=[LogEntry(level=LogLevel.ERROR, file="a.tex", line=1, text="first")],
         tool_name="pdflatex",
@@ -151,13 +151,10 @@ def test_show_log_entries_accepts_tool_results_and_mixed_lists() -> None:
         stats=ToolResultStats(entries_count=1),
     )
 
-    out = io.StringIO()
     with pytest.raises(TypeError):
-        show_log_entries([object()], use_logger=False)
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr("sys.stdout", out)
-        show_log_entries([parsed, result], use_logger=False)
+        print_summary([object()], sink="plain")
+    summary = print_summary([parsed, result], sink="plain")
 
-    text = out.getvalue()
+    text = format_summary_plain(summary)
     assert "first" in text and "second" in text
     assert "一般编译" in text and "参考文献" in text

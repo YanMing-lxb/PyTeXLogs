@@ -1,6 +1,5 @@
 """Round 8 回归：默认步骤规划、解析丢条目、展示/报告/CLI 契约。"""
 
-import contextlib
 import io
 import json
 from pathlib import Path
@@ -8,14 +7,15 @@ from pathlib import Path
 import pytest
 
 from pytexlogs import (
+    ColorPolicy,
     LogEntry,
     LogLevel,
     ParsedLog,
     aggregate_stats,
+    format_summary_plain,
     parse_log_file,
     print_summary,
     run_pipeline,
-    show_log_entries,
     to_json,
     write_report,
 )
@@ -100,24 +100,17 @@ def test_print_summary_stream_uses_plain_labels() -> None:
     result = print_summary([parsed], use_logger=False, stream=buf)
 
     assert "[一般编译]" in buf.getvalue()
-    assert buf.getvalue().splitlines() == result.splitlines()
+    assert buf.getvalue().splitlines() == format_summary_plain(result).splitlines()
 
 
-def test_print_summary_fallback_keeps_plain_labels(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from pytexlogs.display import printer as printer_module
-
+def test_print_summary_policy_never_keeps_plain_labels() -> None:
     parsed = ParsedLog(
         category="compile",
         entries=[LogEntry(level=LogLevel.ERROR, file="a.tex", line=1, text="boom")],
     )
-    monkeypatch.setattr(printer_module, "_RICH_CONSOLE", printer_module._FallbackConsole())
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        print_summary([parsed], use_logger=False, stream=None)
+    summary = print_summary([parsed], policy=ColorPolicy.NEVER, sink="plain")
 
-    assert "[一般编译]" in buf.getvalue()
+    assert "[一般编译]" in format_summary_plain(summary)
 
 
 def test_write_report_failure_returns_none(tmp_path: Path) -> None:
@@ -172,23 +165,22 @@ def test_external_and_custom_categories_translate() -> None:
             category=category,
             entries=[LogEntry(level=LogLevel.WARNING, file="a.tex", line=1, text="m")],
         )
-        output = print_summary([parsed], use_logger=False, language="en")
+        output = format_summary_plain(print_summary([parsed], use_logger=False, language="en"))
         assert label in output
         assert "外部工具" not in output and "自定义解析" not in output
 
 
-def test_show_log_entries_accepts_report_objects() -> None:
+def test_print_summary_accepts_report_objects() -> None:
     report = ToolResultReport(
         tool_name="custom",
         category="external",
         entries=[ReportEntry(level="error", file="a.tex", line=1, text="boom")],
     )
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        show_log_entries([report], use_logger=False)
+    summary = print_summary(report, use_logger=False, sink="plain")
 
-    assert "a.tex" in out.getvalue()
-    assert "外部工具" in out.getvalue()
+    output = format_summary_plain(summary)
+    assert "a.tex" in output
+    assert "外部工具" in output
 
 
 def test_json_serializes_enum_level_as_value() -> None:

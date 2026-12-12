@@ -144,6 +144,8 @@ load_config(explicit=None, *, no_config=False, cwd=None, lang="zh") -> Config
 
 配置非法抛 `ConfigError`（`ValueError` 子类）；`max_entries` 与 `--max-entries` 同义，`0` 表示不限制。
 
+解析/反序列化阶段的预期内失败（基线或报告结构非法等）抛 `ParseError`（`ValueError` 子类）；既有 `except ValueError` 调用方无需改动，类型错误仍为 `TypeError`。
+
 ```python
 from pytexlogs import ConfigError, load_config, run_pipeline
 
@@ -190,24 +192,31 @@ CLI 的 `--baseline` 额外兼容 `export --format json` 的列表形状（没�
 ## 6. 展示层复用
 
 ```python
-print_summary(parsed_logs, ..., language=None, max_entries=None, show_hints=False,
-              hint_style="brief", show_footer=True, width=None, top_boxes=0, ...) -> str
+render_summary(records, ..., language=None, max_entries=None, show_hints=False,
+               hint_style="brief", show_footer=True, width=None, top_boxes=0, ...) -> RenderSummary
+print_summary(records, *, console=None, policy=ColorPolicy.AUTO, sink="auto",
+              stream=None, ...) -> RenderSummary
+format_summary_plain(summary) -> str
+format_summary_markup(summary) -> str
+format_summary_ansi(summary, *, color=True) -> str
 format_footer(has_errors=False, *, language=None) -> str
-show_log_entries(entries_or_parsed_logs, ...) -> None
 set_summary_language(lang, /, *, translate_fn=None) -> None
 log_editor_jumps(entries, logger=None, level=logging.INFO) -> None
 format_editor_jumps(entries) -> list[str]
 ```
 
-- `print_summary` 接受 `list[ParsedLog]`（`report.to_parsed_logs()` 即可）；`max_entries=None/0` 全量，负数按全量兜底。
+- 展示层分三层：`render_summary` 是纯渲染器（不打印、不碰控制台），产物是 `RenderSummary`；`print_summary` 只做渲染 + 选 sink 落地（`console` / `plain` / `logger` / `auto`）；`format_summary_plain/markup/ansi` 把摘要拼成字符串（纯文本 / rich markup / ANSI 转义色）。
+- `render_summary` / `print_summary` 接受 `ParsedLog` / `ToolResultReport` / `ToolResult` / `LogEntry` / `ReportEntry` 或上述列表；`max_entries=None/0` 全量，负数按全量兜底。
+- 注入自己的 rich Console：`print_summary(records, console=my_console, sink="console", policy=ColorPolicy.NEVER)`；库不替换任何全局。
 - `format_footer(language=...)` 只在本次调用内覆盖语言，返回前恢复上下文（含注入的 `translate_fn`），适合“摘要一种语言、页脚另一种语言”的集成场景。
 - `set_summary_language` 影响**当前上下文**（线程/协程隔离），是 `format_footer()` 不带参数时的语言来源。
 
 ```python
-from pytexlogs import format_footer, print_summary, set_summary_language
+from pytexlogs import format_footer, format_summary_plain, print_summary, set_summary_language
 
 set_summary_language("en")
-print_summary(report.to_parsed_logs(), language="en", show_hints=True, max_entries=5)
+summary = print_summary(report.to_parsed_logs(), language="en", show_hints=True, max_entries=5)
+print(format_summary_plain(summary))
 print(format_footer(has_errors=True, language="en"))
 ```
 
@@ -281,5 +290,6 @@ store.update_namespace("mybuild", build={"fingerprint": "abc123"})
 | --- | --- |
 | 0.6.5 | 顶层导出改为 PEP 562 惰性加载；`run_pipeline` 参数优先级固定为显式 > `options` > `project_config` |
 | 0.6.6 | `Config` / `ConfigError` / `IgnoreSpec` / `load_config` 进入 `__all__`；`format_footer(language=...)`；`max_entries` 配置项（0 = 不限制）；`summary_max_entries=0` 与 CLI 同义 |
+| Unreleased | `ParseError` 进入 `__all__`；`format_summary_ansi(summary, *, color=True)`；终端色板对齐 PyTeXMK 基础 ANSI 命名色（等级符号版式不变） |
 
 迁移提示：0.4/0.5 的 `tex_engine` / `tex_output` / `bibtex_output` 等旧位置参数已删除，统一用 `steps` + `captured_outputs`；`write_report` 旧名保留为兼容别名。

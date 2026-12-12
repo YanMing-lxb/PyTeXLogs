@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+> 显示层分层重构：渲染模型 / 纯渲染器 / 输出终端彻底拆开，去除模块级全局控制台。
+
+### 破坏性变更（Python 层接口）
+
+- **`print_summary` 返回值改为 `RenderSummary`**：不再返回拼接后的字符串；纯文本用
+  `format_summary_plain(summary)`，markup 源串用 `format_summary_markup(summary)`。
+- **删除旧入口**：`show_log_entries`、`print_report_summary` 不再提供；任意受支持的
+  记录类型（`ParsedLog` / `ToolResultReport` / `ToolResult` / `LogEntry` / `ReportEntry`
+  或列表）统一走 `render_summary` / `print_summary`。
+- **控制台不再有模块级全局**：删除 `_RICH_CONSOLE` 缓存、`_FallbackConsole` 与私有
+  临时接管槽位；控制台只能由调用方注入，或由 `build_default_console` 按策略当场创建。
+
+### 新增公共 API
+
+- `render_summary(records, ...) -> RenderSummary`：纯渲染器，分组、折行、截断、配色标记
+  全部算成 `RenderLine`，不打印、不碰控制台。
+- `RenderSummary` / `RenderLine` / `LineKind`：渲染模型数据结构。
+- `ColorPolicy`（`AUTO` / `ALWAYS` / `NEVER`）、`build_default_console(policy, ...)`、
+  `ConsoleSink` / `PlainSink` / `LoggerSink`：输出终端适配器。
+- `format_summary_plain(summary)` / `format_summary_markup(summary)`。
+- `ParseError`（`ValueError` 子类）：解析/反序列化阶段的预期内失败（基线/报告结构非法等）；既有 `except ValueError` 调用方无需改动，编程错误仍为 `TypeError`。
+- `format_summary_ansi(summary, *, color=True)`：把摘要拼成带 ANSI 转义色的字符串；`color=False` 或 rich 不可用时退回纯文本。
+
+### 健壮性、效率与终端体验
+
+- **解析器覆盖**：10 个 parser 补空串 / 纯空白 / 乱码字节样本与深花括号、超长重复行回溯压力用例；空样本返回合法空结构，不抛未捕获异常。
+- **类型化异常**：基线形状非法（缺 `tool_results`/`results`、`results` 非数组、数组项非对象）由裸 `ValueError` 归为 `ParseError`；CLI 退出码与 `ParseFailure` 汇总结构不变。
+- **效率**：解析缓存改为进程内记账阈值淘汰（达文件数 / 字节上限才真实扫描 stat）；jobname `.tex` 候选 `main.tex` 优先；hints 原始匹配结果按 `tool_name` 维度 LRU 缓存。
+- **降级留痕**：缓存/报告/rich 探测/shlex 分词/bcf 解析等可选路径失败补 debug 日志，不再静默吞掉。
+- **终端色板**：对齐 PyTeXMK 基础 ANSI 命名色（red/yellow/blue/cyan/green/dim），等级符号 `[E]/[W]/[I]/...` 与 `+--`、`↳`、`·`、`-->` 版式不变；纯文本 PlainSink 与 JSON/CSV/SARIF 仍零 ANSI。
+
+### 内部收敛
+
+- 等级展示元数据（标题、符号、标题色、logger 等级、色板）集中到 `core/level_meta.py`，
+  formatter 只消费；新增等级只改一处。
+- `ReportEntry.from_log_entry` + 统一的 `fill_report_rule_ids` 取代 engine 内重复的
+  条目转换与 rule_id 回退；转换点只留在 models.py。
+- CLI 文本摘要改为 renderer + sink 分派，移除私有控制台接管段；非 text 格式与落盘
+  路径仍零 ANSI。
+- 测试补纯渲染器逐行快照、sink 策略矩阵（NEVER / ALWAYS / AUTO，含 NO_COLOR /
+  FORCE_COLOR / 非 TTY / TERM=dumb）、plain 隔离、logger 等级映射与并发隔离用例。
+
 ## v0.6.6 - 2026-12-11
 
 > 体验与集成优化：让 PyTeXMK 与独立 CLI 共用同一套项目配置与页脚文案，

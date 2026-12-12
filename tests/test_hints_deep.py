@@ -3,7 +3,7 @@
 from io import StringIO
 
 from pytexlogs import LogEntry, LogLevel, ParsedLog
-from pytexlogs.display import print_summary
+from pytexlogs.display import format_summary_plain, print_summary
 from pytexlogs.hints import detect_missing_package, hint_for_entry, hint_for_text
 
 
@@ -148,14 +148,17 @@ def test_print_summary_passes_project_jobname_and_tool_scope() -> None:
         text="LaTeX Warning: Citation `Smith2020' undefined on input line 3.",
     )
     parsed = ParsedLog(entries=[entry], tool_name="latex")
-    summary = print_summary(
-        [parsed],
-        use_logger=False,
-        show_hints=True,
-        hint_style="full",
-        jobname="main",
-        root_file="main.tex",
-        stream=StringIO(),
+    summary = format_summary_plain(
+        print_summary(
+            [parsed],
+            use_logger=False,
+            show_hints=True,
+            hint_style="full",
+            jobname="main",
+            root_file="main.tex",
+            stream=StringIO(),
+            sink="plain",
+        )
     )
     assert "biber main" in summary
     assert "biber intro" not in summary

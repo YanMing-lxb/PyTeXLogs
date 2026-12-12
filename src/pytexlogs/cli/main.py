@@ -8,7 +8,6 @@
 """
 
 import dataclasses
-import io
 import json as _json
 import locale
 import logging
@@ -216,7 +215,8 @@ def _rich_available() -> bool:
     """rich 仍是可选依赖；不可用时 CLI 必须无条件回落纯文本。"""
     try:
         import rich.console  # noqa: F401
-    except Exception:
+    except Exception as exc:  # rich 可选依赖：探测失败按不可用处理
+        logger.debug("rich availability probe failed after %s: %s", type(exc).__name__, exc)
         return False
     return True
 
@@ -246,61 +246,22 @@ def _should_use_color(mode: str | None, fmt: str, output: Path | None) -> bool:
     return _stdout_is_tty()
 
 
-def _print_colored_summary(
-    header_lines: list[tuple[str, str]],
-    parsed_logs: list[ToolResultReport],
-    summary_kwargs: dict[str, Any],
-    width: int,
-    *,
-    force: bool,
-    job_sections: list[tuple[str, str, list[ToolResultReport]]] | None = None,
-) -> bool:
-    """用 rich 直接渲染彩色摘要；成功返回 True，rich 不可用返回 False。
+def _build_console(width: int, *, force: bool) -> Any:
+    """按彩色路径参数建一个 rich Console；调用方负责释放，模块内不缓存全局。"""
+    from rich.console import Console
 
-    CLI 的 plain 路径仍走 ``stream=StringIO``；这里只负责 TTY 显示，
-    因此不返回字符串。``_RICH_CONSOLE`` 临时接管，结束后恢复，避免
-    同进程多次调用（测试/嵌入式）互相污染。
-    """
-    try:
-        from rich.console import Console
-    except Exception:  # pragma: no cover - 可选依赖
-        return False
-
-    from ..display import printer as _printer
-
-    old_console = getattr(_printer, "_RICH_CONSOLE", None)
-    try:
-        console = Console(
-            highlight=False,
-            markup=True,
-            soft_wrap=False,
-            width=width,
-            force_terminal=True if force else None,
-            color_system="truecolor" if force else None,
-            no_color=False if force else None,
-            # Windows Terminal 支持 ANSI；legacy_windows=True 会让 rich 剥掉
-            # 所有样式，--color always 必须关闭它。
-            legacy_windows=False,
-        )
-        _printer._RICH_CONSOLE = console
-        for markup, _plain in header_lines:
-            console.print(markup, width=width)
-        console.print("")
-        if job_sections:
-            last = len(job_sections) - 1
-            for index, (markup, _plain, reports) in enumerate(job_sections):
-                if index:
-                    console.print("")
-                console.print(markup, width=width)
-                section_kwargs = {**summary_kwargs, "show_footer": index == last}
-                if reports:
-                    section_kwargs["jobname"] = getattr(reports[0], "jobname", "") or section_kwargs.get("jobname")
-                _printer.print_report_summary(reports, stream=None, **section_kwargs)
-        else:
-            _printer.print_report_summary(parsed_logs, stream=None, **summary_kwargs)
-    finally:
-        _printer._RICH_CONSOLE = old_console
-    return True
+    return Console(
+        highlight=False,
+        markup=True,
+        soft_wrap=False,
+        width=width,
+        force_terminal=True if force else None,
+        color_system="truecolor" if force else None,
+        no_color=False if force else None,
+        # Windows Terminal 支持 ANSI；legacy_windows=True 会让 rich 剥掉
+        # 所有样式，--color always 必须关闭它。
+        legacy_windows=False,
+    )
 
 
 def _job_sections(reports: list[ToolResultReport], lang: str) -> list[tuple[str, str, list[ToolResultReport]]]:
@@ -708,7 +669,8 @@ def _default_lang() -> str:
     env = os.environ.get("PYTEXLOGS_LANG") or os.environ.get("LANG") or ""
     try:
         sys_lang = locale.getlocale()[0] or ""
-    except Exception:
+    except Exception as exc:  # locale 不可用时退回默认中文
+        logger.debug("locale detection failed after %s: %s", type(exc).__name__, exc)
         sys_lang = ""
     if env.lower().startswith("en") or sys_lang.lower().startswith("en"):
         return "en"
@@ -1107,7 +1069,14 @@ def main(argv: list[str] | None = None) -> int:
             )
             _warn_parse_failures(parse_failures, lang)
         else:
-            from ..display import CATEGORY_LABEL, print_report_summary
+            from ..display import (
+                CATEGORY_LABEL,
+                ConsoleSink,
+                LineKind,
+                RenderLine,
+                format_summary_plain,
+                render_summary,
+            )
             from ..display.formatter import (
                 COLOR_DIM,
                 COLOR_ERROR,
@@ -1202,7 +1171,6 @@ def main(argv: list[str] | None = None) -> int:
                             break
                 hint_root_file = str(args.root_file) if getattr(args, "root_file", None) else None
                 summary_kwargs: dict[str, Any] = {
-                    "use_logger": False,
                     "non_quiet": min_level != LogLevel.ERROR,
                     "show_info": show_info,
                     "max_entries": max_entries or None,
@@ -1218,17 +1186,34 @@ def main(argv: list[str] | None = None) -> int:
                 color_mode = (getattr(args, "color", "auto") or "auto").lower()
                 job_sections = _job_sections(filtered_for_output, lang)
                 if _should_use_color(color_mode, fmt, getattr(args, "output", None)):
-                    printed_color = _print_colored_summary(
-                        header_lines,
-                        filtered_for_output,
-                        summary_kwargs,
-                        layout_width,
-                        force=color_mode == "always" or os.environ.get("FORCE_COLOR") not in (None, "", "0"),
-                        job_sections=job_sections or None,
-                    )
-                if not printed_color:
-                    # stream=StringIO：禁止 print_summary 直接写 stdout，否则它自己
-                    # 打印一遍、我们再把返回值拼进 output_text，等于同条警告两遍。
+                    force = color_mode == "always" or os.environ.get("FORCE_COLOR") not in (None, "", "0")
+                    console = _build_console(layout_width, force=force)
+                    sink = ConsoleSink(console)
+                    for markup, plain in header_lines:
+                        sink.emit(RenderLine(markup, plain, LineKind.HEADER))
+                    console.print("")
+                    if job_sections:
+                        last_section = len(job_sections) - 1
+                        for index, (markup, _header_plain, reports) in enumerate(job_sections):
+                            if index:
+                                console.print("")
+                            console.print(markup)
+                            section_kwargs = {**summary_kwargs, "show_footer": index == last_section}
+                            if reports:
+                                section_kwargs["jobname"] = getattr(reports[0], "jobname", "") or section_kwargs.get(
+                                    "jobname"
+                                )
+                            summary = render_summary(reports, **section_kwargs)
+                            for line in summary.lines:
+                                sink.emit(line)
+                    else:
+                        summary = render_summary(filtered_for_output, **summary_kwargs)
+                        for line in summary.lines:
+                            sink.emit(line)
+                    printed_color = True
+                else:
+                    # plain 路径：渲染器只出 RenderSummary，纯文本由 format_summary_plain 拼接，
+                    # 不直接写 stdout，避免同条警告被打印两遍。
                     lines.append("\n".join(plain for _, plain in header_lines))
                     if job_sections:
                         last_section = len(job_sections) - 1
@@ -1240,24 +1225,16 @@ def main(argv: list[str] | None = None) -> int:
                                 )
                             with _w.catch_warnings():
                                 _w.simplefilter("ignore", DeprecationWarning)
-                                section_str = print_report_summary(
-                                    reports,
-                                    stream=io.StringIO(),
-                                    **section_kwargs,
-                                )
+                                section_summary = render_summary(reports, **section_kwargs)
                             lines.append("")
                             lines.append(header_plain)
-                            lines.append(section_str.rstrip())
+                            lines.append(format_summary_plain(section_summary).rstrip())
                     else:
                         with _w.catch_warnings():
                             _w.simplefilter("ignore", DeprecationWarning)
-                            summary_str = print_report_summary(
-                                filtered_for_output,
-                                stream=io.StringIO(),
-                                **summary_kwargs,
-                            )
+                            summary = render_summary(filtered_for_output, **summary_kwargs)
                         lines.append("")
-                        lines.append(summary_str.rstrip())
+                        lines.append(format_summary_plain(summary).rstrip())
 
             tail_lines: list[str] = []
             if parse_failures:

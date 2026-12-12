@@ -1,4 +1,3 @@
-from contextlib import redirect_stdout
 from io import StringIO
 
 from pytexlogs import (
@@ -8,6 +7,8 @@ from pytexlogs import (
     LogEntry,
     LogLevel,
     ParsedLog,
+    RenderSummary,
+    format_summary_plain,
     print_summary,
 )
 
@@ -114,14 +115,17 @@ def test_constants():
 def test_summary_full_output():
     logs = build_test_logs()
     buf = StringIO()
-    with redirect_stdout(buf):
-        result = print_summary(
+    result = format_summary_plain(
+        print_summary(
             logs,
             ref_change_report="引用变更报告：新增 3 条，删除 1 条",
             non_quiet=True,
             use_logger=False,
             show_info=True,
+            sink="plain",
+            stream=buf,
         )
+    )
     stdout_output = buf.getvalue()
 
     assert "错误汇总" in result
@@ -154,14 +158,17 @@ def test_summary_full_output():
 def test_summary_non_quiet_false():
     logs = build_test_logs()
     buf = StringIO()
-    with redirect_stdout(buf):
-        result = print_summary(
+    result = format_summary_plain(
+        print_summary(
             logs,
             ref_change_report=None,
             non_quiet=False,
             use_logger=False,
             show_info=True,
+            sink="plain",
+            stream=buf,
         )
+    )
     stdout_output = buf.getvalue()
 
     assert "错误汇总" in result
@@ -181,14 +188,17 @@ def test_summary_non_quiet_false():
 def test_summary_hide_info():
     logs = build_test_logs()
     buf = StringIO()
-    with redirect_stdout(buf):
-        result = print_summary(
+    result = format_summary_plain(
+        print_summary(
             logs,
             ref_change_report=None,
             non_quiet=True,
             use_logger=False,
             show_info=False,
+            sink="plain",
+            stream=buf,
         )
+    )
     stdout_output = buf.getvalue()
 
     assert "错误汇总" in result
@@ -204,10 +214,11 @@ def test_summary_hide_info():
 
 def test_return_string():
     logs = build_test_logs()
-    result = print_summary(logs, use_logger=False)
-    assert isinstance(result, str)
+    summary = print_summary(logs, use_logger=False)
+    result = format_summary_plain(summary)
+    assert isinstance(summary, RenderSummary)
     assert len(result) > 0
-    print("返回字符串验证通过 ✓")
+    print("返回摘要对象验证通过 ✓")
 
 
 def test_typesetting_entries_are_grouped():
@@ -222,8 +233,7 @@ def test_typesetting_entries_are_grouped():
             ],
         )
     ]
-    with redirect_stdout(StringIO()):
-        result = print_summary(logs, use_logger=False, show_info=True)
+    result = format_summary_plain(print_summary(logs, use_logger=False, show_info=True, sink="plain"))
     assert "Overfull" in result
     assert "排版提示汇总" in result
 
@@ -242,7 +252,7 @@ def test_typeset_font_graphic_page_entries_are_grouped():
             ],
         )
     ]
-    result = print_summary(logs, use_logger=False, show_info=True)
+    result = format_summary_plain(print_summary(logs, use_logger=False, show_info=True, sink="plain"))
     assert "字体提示汇总" in result
     assert "图形提示汇总" in result
     assert "页面提示汇总" in result
@@ -250,7 +260,7 @@ def test_typeset_font_graphic_page_entries_are_grouped():
     assert "fig.png" in result
     assert "Underfull" in result
 
-    hidden = print_summary(logs, use_logger=False, show_info=False)
+    hidden = format_summary_plain(print_summary(logs, use_logger=False, show_info=False, sink="plain"))
     assert "字体提示汇总" not in hidden
     assert "图形提示汇总" not in hidden
     assert "页面提示汇总" not in hidden

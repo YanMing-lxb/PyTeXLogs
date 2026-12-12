@@ -12,7 +12,7 @@ import pytest
 
 from pytexlogs.core.models import LogEntry, LogLevel, ParsedLog
 from pytexlogs.display.formatter import _t, set_summary_language
-from pytexlogs.display.printer import print_summary
+from pytexlogs.display.printer import format_summary_plain, print_summary
 
 
 def _error_log() -> ParsedLog:
@@ -25,12 +25,15 @@ def _error_log() -> ParsedLog:
 
 def _render(language: str) -> str:
     set_summary_language(language)
-    return print_summary(
-        [_error_log()],
-        use_logger=False,
-        stream=StringIO(),
-        show_footer=False,
-        show_hints=False,
+    return format_summary_plain(
+        print_summary(
+            [_error_log()],
+            use_logger=False,
+            stream=StringIO(),
+            show_footer=False,
+            show_hints=False,
+            sink="plain",
+        )
     )
 
 

@@ -6,17 +6,52 @@ import re as _re
 import unicodedata
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..core.models import LogLevel, ParsedLog
+from ..core.level_meta import (
+    COLOR_ACCENT,
+    COLOR_CYAN,
+    COLOR_DIM,
+    COLOR_ERROR,
+    COLOR_GREEN,
+    COLOR_INFO,
+    COLOR_MUTED,
+    COLOR_WARNING,
+    LEVEL_DISPLAY,
+    LEVEL_NAME,
+    LEVEL_ORDER,
+)
+from ..core.models import ParsedLog
 
 if TYPE_CHECKING:
     from ..core.models import LogEntry
 
 logger = logging.getLogger(__name__)
+
+#: 色板与等级元数据的定义在 :mod:`pytexlogs.core.level_meta`；这里再导出，
+#: 保持历史导入路径（CLI / 嵌入方从 formatter 取颜色常量）不变。
+__all__ = [
+    "CATEGORY_LABEL",
+    "CATEGORY_ORDER",
+    "COLOR_ACCENT",
+    "COLOR_CYAN",
+    "COLOR_DIM",
+    "COLOR_ERROR",
+    "COLOR_GREEN",
+    "COLOR_INFO",
+    "COLOR_MUTED",
+    "COLOR_WARNING",
+    "IMPORTANCE_LABEL",
+    "LEVEL_DISPLAY",
+    "LEVEL_NAME",
+    "LEVEL_ORDER",
+    "display_width",
+    "format_editor_jumps",
+    "resolve_summary_width",
+    "set_summary_language",
+]
 
 #: 语言与翻译函数按上下文隔离：两个线程各自渲染中/英文摘要时不会互相串台。
 _TRANSLATE_FN: contextvars.ContextVar[Callable[[str], str] | None] = contextvars.ContextVar(
@@ -108,16 +143,6 @@ ENTRY_INDENT = 4
 HINT_INDENT = 8
 COMMAND_INDENT = 8
 MIN_ENTRY_TEXT_WIDTH = 12
-
-#: 终端色板：只在这里定义一次，rich 缺失时所有颜色都只存在于 markup 字符串里。
-COLOR_ERROR = "#e06c75"
-COLOR_WARNING = "#e5c07b"
-COLOR_INFO = "#61afef"
-COLOR_ACCENT = "#d79921"
-COLOR_CYAN = "#56b6c2"
-COLOR_GREEN = "#98c379"
-COLOR_MUTED = "#8b949e"
-COLOR_DIM = "#5c6370"
 
 
 def _char_cells(ch: str) -> int:
@@ -272,77 +297,6 @@ IMPORTANCE_LABEL: dict[str, str] = {
     "low": "低",
 }
 
-
-@dataclass(frozen=True, slots=True)
-class _LevelDisplay:
-    """一个等级的展示元数据：标题、符号、标题色与日志通道。"""
-
-    title: str
-    symbol_markup: str
-    symbol_plain: str
-    title_style: str
-    logger_level: str
-
-
-#: 等级展示的单一事实源；error/warning/info 保留红黄蓝，其余统一 dim 灰，
-#: 避免同一段输出里出现四种弱对比色相。
-_LEVEL_DISPLAY: dict[str, _LevelDisplay] = {
-    "error": _LevelDisplay(
-        title="错误汇总",
-        symbol_markup=f"[bold {COLOR_ERROR}][E][/]",
-        symbol_plain="[E]",
-        title_style=f"bold {COLOR_ERROR}",
-        logger_level="error",
-    ),
-    "warning": _LevelDisplay(
-        title="警告汇总",
-        symbol_markup=f"[bold {COLOR_WARNING}][W][/]",
-        symbol_plain="[W]",
-        title_style=f"bold {COLOR_WARNING}",
-        logger_level="warning",
-    ),
-    "info": _LevelDisplay(
-        title="提示汇总",
-        symbol_markup=f"[bold {COLOR_INFO}][I][/]",
-        symbol_plain="[I]",
-        title_style=f"bold {COLOR_INFO}",
-        logger_level="info",
-    ),
-    "typesetting": _LevelDisplay(
-        title="排版提示汇总",
-        symbol_markup=f"[{COLOR_DIM}][T][/]",
-        symbol_plain="[T]",
-        title_style=COLOR_DIM,
-        logger_level="info",
-    ),
-    "font": _LevelDisplay(
-        title="字体提示汇总",
-        symbol_markup=f"[{COLOR_DIM}][F][/]",
-        symbol_plain="[F]",
-        title_style=COLOR_DIM,
-        logger_level="info",
-    ),
-    "graphic": _LevelDisplay(
-        title="图形提示汇总",
-        symbol_markup=f"[{COLOR_DIM}][G][/]",
-        symbol_plain="[G]",
-        title_style=COLOR_DIM,
-        logger_level="info",
-    ),
-    "page": _LevelDisplay(
-        title="页面提示汇总",
-        symbol_markup=f"[{COLOR_DIM}][P][/]",
-        symbol_plain="[P]",
-        title_style=COLOR_DIM,
-        logger_level="info",
-    ),
-}
-
-_LEVEL_ORDER: tuple[str, ...] = tuple(_LEVEL_DISPLAY)
-
-#: 枚举 → 显示名，供 _group_by 做 O(1) 归组，避免每条 entry 扫全部等级。
-_LEVEL_NAME = {LogLevel(name): name for name in _LEVEL_ORDER}
-
 _RICH_MARKUP_RE = _re.compile(r"\[/?[^\]]+\]")
 
 
@@ -350,12 +304,12 @@ def _group_by(
     parsed_logs: list[ParsedLog],
 ) -> dict[str, dict[str, list[LogEntry]]]:
     result: dict[str, dict[str, list[LogEntry]]] = {}
-    for lv in _LEVEL_ORDER:
+    for lv in LEVEL_ORDER:
         result[lv] = {}
         for cat in CATEGORY_ORDER:
             result[lv][cat] = []
 
-    level_name_map = _LEVEL_NAME
+    level_name_map = LEVEL_NAME
 
     for plog in parsed_logs:
         category = plog.category if plog.category in CATEGORY_ORDER else "compile"
@@ -411,7 +365,8 @@ def _markup_escape(text: str) -> str:
     if _ESCAPE_FN is None:
         try:
             from rich.markup import escape
-        except Exception:
+        except Exception as exc:  # rich 可选依赖：缺失时退回不转义
+            logger.debug("rich.markup.escape unavailable after %s, keep raw: %s", type(exc).__name__, exc)
             _ESCAPE_FN = lambda value: value  # noqa: E731
         else:
             _ESCAPE_FN = escape
@@ -427,7 +382,7 @@ def _format_entry_lines(
 ) -> list[tuple[str, str]]:
     """返回 ``(rich markup, plain)`` 行；续行缩进与首行文本起始列对齐。"""
     level_name = getattr(entry.level, "value", str(entry.level))
-    meta = _LEVEL_DISPLAY.get(level_name, _LEVEL_DISPLAY["info"])
+    meta = LEVEL_DISPLAY.get(level_name, LEVEL_DISPLAY["info"])
 
     file_part = _display_path(entry.file or "", cwd)
     file_line = f"{file_part}:{entry.line}" if file_part else f"{_t('未知文件')}:{entry.line}"
@@ -660,6 +615,38 @@ def _format_top_cited(
         result.append((line, line_plain))
 
     result.append((sep_line, sep_plain))
+    return result
+
+
+_FOOTER_ERROR_TEXT = "先修上面的 ERROR（按 file:line 定位）再重跑；只剩排版/字体警告且 PDF 正常时可继续。"
+_FOOTER_OK_TEXT = "按 file:line 核对上面的警告；仅排版/字体类且 PDF 正常时可继续。"
+
+
+def _footer_text(has_errors: bool = False) -> str:
+    """返回页脚正文；语言切换走当前上下文的翻译函数。"""
+    return _t(_FOOTER_ERROR_TEXT if has_errors else _FOOTER_OK_TEXT)
+
+
+def _format_footer_lines(
+    has_errors: bool,
+    width: int,
+    text_len_fn: Callable[[str], int] | None = None,
+) -> list[tuple[str, str]]:
+    """返回 ``(markup, plain)`` 页脚行：0 列标签 + 正文悬挂对齐。"""
+    label = _t("下一步：")
+    text = _footer_text(has_errors)
+    prefix_plain = label
+    chunks = _wrap_text(
+        text,
+        max(4, width - _measure(prefix_plain, text_len_fn)),
+        text_len_fn,
+    )
+    first_plain = prefix_plain + chunks[0]
+    first_markup = f"[bold {COLOR_GREEN}]{_markup_escape(label)}[/]{_markup_escape(chunks[0])}"
+    result: list[tuple[str, str]] = [(first_markup, first_plain)]
+    continuation = " " * _measure(prefix_plain, text_len_fn)
+    for chunk in chunks[1:]:
+        result.append((continuation + _markup_escape(chunk), continuation + chunk))
     return result
 
 

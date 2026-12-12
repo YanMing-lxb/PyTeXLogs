@@ -9,9 +9,9 @@ import pytest
 
 from pytexlogs.cli.main import main
 from pytexlogs.core.models import LogEntry, LogLevel, ParsedLog
-from pytexlogs.display import print_summary
+from pytexlogs.display import format_summary_plain, print_summary
 from pytexlogs.display.formatter import display_width, resolve_summary_width
-from pytexlogs.display.printer import show_log_entries
+from pytexlogs.display.model import RenderSummary
 
 _REAL_LOG = Path(__file__).parent / "fixtures" / "real_miktex" / "pdflatex_undefined_cite_ref.log"
 
@@ -28,7 +28,7 @@ def _summary(entries: list[LogEntry], **kwargs: object) -> str:
         "show_hints": False,
     }
     defaults.update(kwargs)
-    return print_summary(_parsed(*entries), **defaults)
+    return format_summary_plain(print_summary(_parsed(*entries), **defaults))
 
 
 def test_resolve_summary_width_clamps_to_minimum() -> None:
@@ -93,26 +93,30 @@ def test_cjk_title_and_entry_wrap_by_display_width() -> None:
 
 
 def test_reference_total_and_top_cited_spacing() -> None:
-    zh = print_summary(
-        [],
-        use_logger=False,
-        stream=StringIO(),
-        ref_total=12,
-        ref_unchanged=8,
-        width=48,
+    zh = format_summary_plain(
+        print_summary(
+            [],
+            use_logger=False,
+            stream=StringIO(),
+            ref_total=12,
+            ref_unchanged=8,
+            width=48,
+        )
     )
     assert "[参考文献] 共 12 篇，未变动 8 篇" in zh
     assert "篇 ，" not in zh
 
-    en = print_summary(
-        [],
-        use_logger=False,
-        stream=StringIO(),
-        ref_total=12,
-        ref_unchanged=8,
-        ref_key_counts={"KeyA": 5, "KeyB": 3},
-        language="en",
-        width=48,
+    en = format_summary_plain(
+        print_summary(
+            [],
+            use_logger=False,
+            stream=StringIO(),
+            ref_total=12,
+            ref_unchanged=8,
+            ref_key_counts={"KeyA": 5, "KeyB": 3},
+            language="en",
+            width=48,
+        )
     )
     assert "Total 12, Unchanged 8" in en
     assert "12 ,Unchanged" not in en
@@ -160,7 +164,7 @@ def test_reference_added_block_has_leading_rule() -> None:
         ref_total=1,
         width=48,
     )
-    lines = summary.splitlines()
+    lines = format_summary_plain(summary).splitlines()
     added_index = next(i for i, line in enumerate(lines) if line.startswith("[+]"))
 
     assert lines[added_index - 1] == "-" * 48
@@ -176,7 +180,7 @@ def test_top_cited_closing_rule_is_reused_as_footer_separator() -> None:
         ref_key_counts={"KeyA": 2},
         width=48,
     )
-    lines = summary.splitlines()
+    lines = format_summary_plain(summary).splitlines()
     footer_index = next(i for i, line in enumerate(lines) if line.startswith("下一步："))
 
     assert lines[footer_index - 1] == "-" * 48
@@ -196,15 +200,15 @@ def test_brief_hint_is_one_line_without_commands() -> None:
     assert "$ biber main" not in summary
 
 
-def test_width_is_forwarded_by_show_log_entries(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_width_is_forwarded_to_renderer(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
 
-    def fake_print_summary(*args: object, **kwargs: object) -> str:
+    def fake_render(*args: object, **kwargs: object) -> RenderSummary:
         captured.update(kwargs)
-        return ""
+        return RenderSummary()
 
-    monkeypatch.setattr("pytexlogs.display.printer.print_summary", fake_print_summary)
-    show_log_entries(
+    monkeypatch.setattr("pytexlogs.display.printer.render_summary", fake_render)
+    print_summary(
         LogEntry(level=LogLevel.ERROR, file="main.tex", line=1, text="boom"),
         use_logger=False,
         width=52,

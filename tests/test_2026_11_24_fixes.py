@@ -2,7 +2,7 @@
 
 from io import StringIO
 
-from pytexlogs import hint_for_text, print_summary
+from pytexlogs import format_summary_plain, hint_for_text, print_summary
 from pytexlogs.core.models import LogEntry, LogLevel, ParsedLog
 from pytexlogs.parsers.makeindex import MakeindexParser
 
@@ -44,13 +44,16 @@ def test_other_makeindex_style_error_stays_error() -> None:
 
 
 def _summary(entries: list[LogEntry]) -> str:
-    return print_summary(
-        [ParsedLog(entries=entries, tool_name="latex")],
-        use_logger=False,
-        show_hints=True,
-        stream=StringIO(),
-        width=70,
-        jobname="main",
+    return format_summary_plain(
+        print_summary(
+            [ParsedLog(entries=entries, tool_name="latex")],
+            use_logger=False,
+            show_hints=True,
+            stream=StringIO(),
+            width=70,
+            jobname="main",
+            sink="plain",
+        )
     )
 
 

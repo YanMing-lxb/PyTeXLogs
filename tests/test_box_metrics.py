@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 
 from pytexlogs.core.models import LogEntry, LogLevel, ParsedLog
-from pytexlogs.display import print_summary
+from pytexlogs.display import format_summary_plain, print_summary
 from pytexlogs.exporters.sarif_exporter import to_sarif
 from pytexlogs.parsers.latex import LatexLogParser
 
@@ -52,39 +52,48 @@ def _box_entry(pt: float, line: int) -> LogEntry:
 def test_summary_top_boxes_is_sorted_and_gated_by_show_info() -> None:
     parsed = ParsedLog(entries=[_box_entry(3.0, 10), _box_entry(20.5, 30), _box_entry(9.9, 20)])
 
-    shown = print_summary(
-        [parsed],
-        show_info=True,
-        top_boxes=2,
-        show_footer=False,
-        use_logger=False,
-        stream=io.StringIO(),
+    shown = format_summary_plain(
+        print_summary(
+            [parsed],
+            show_info=True,
+            top_boxes=2,
+            show_footer=False,
+            use_logger=False,
+            stream=io.StringIO(),
+            sink="plain",
+        )
     )
     assert "最宽盒子 Top 2" in shown
     assert shown.index("20.50pt") < shown.index("9.90pt")
     assert "3.00pt" not in shown.split("最宽盒子", 1)[1]
 
-    hidden = print_summary(
-        [parsed],
-        show_info=False,
-        top_boxes=2,
-        show_footer=False,
-        use_logger=False,
-        stream=io.StringIO(),
+    hidden = format_summary_plain(
+        print_summary(
+            [parsed],
+            show_info=False,
+            top_boxes=2,
+            show_footer=False,
+            use_logger=False,
+            stream=io.StringIO(),
+            sink="plain",
+        )
     )
     assert "最宽盒子" not in hidden
 
 
 def test_summary_top_boxes_filters_by_min_box_pt() -> None:
     parsed = ParsedLog(entries=[_box_entry(3.0, 10), _box_entry(20.5, 30), _box_entry(9.9, 20)])
-    shown = print_summary(
-        [parsed],
-        show_info=True,
-        top_boxes=5,
-        min_box_pt=10.0,
-        show_footer=False,
-        use_logger=False,
-        stream=io.StringIO(),
+    shown = format_summary_plain(
+        print_summary(
+            [parsed],
+            show_info=True,
+            top_boxes=5,
+            min_box_pt=10.0,
+            show_footer=False,
+            use_logger=False,
+            stream=io.StringIO(),
+            sink="plain",
+        )
     )
     block = shown.split("最宽盒子", 1)[1]
     assert "20.50pt" in block

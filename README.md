@@ -54,11 +54,12 @@ uv tool install --python 3.15 pytexlogs
 ### 3.1 解析单个日志并打印摘要
 
 ```python
-from pytexlogs import parse_log_file, print_summary
+from pytexlogs import format_summary_plain, parse_log_file, print_summary
 
 parsed = parse_log_file("tests/fixtures/sample.log")
 print(f"错误 {len(parsed.errors)} 条，警告 {len(parsed.warnings)} 条")
-print_summary([parsed], use_logger=False, non_quiet=True)
+summary = print_summary([parsed], use_logger=False, non_quiet=True)
+print(format_summary_plain(summary))
 ```
 
 输出：
@@ -362,13 +363,16 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `hint_for_entry(entry, ...)` | 对 `LogEntry` / `ReportEntry` 之类的条目给出 `Hint`；优先采用条目自带的 `rule_id` |
 | `detect_missing_package(text)` | 从日志文本中识别缺失的宏包/文档类名；识别不到返回 `None` |
 | `Hint` | 一条可执行建议：`text` / `text_en` / `commands` / `commands_en` / `kind` / `rule_id` / `brief` / `brief_en` |
-| `print_summary(results, ..., width=74)` | 终端友好的摘要打印；`show_info=True` 时含信息/排版/字体/图形/页面提示，`show_hints=True` 时含错误/警告汇总与可执行建议；`hint_style="brief"/"full"` 控制一行版或完整版；`show_footer=False` 可关闭统一页脚；`width` 可覆盖默认 74 列 |
+| `render_summary(records, ..., width=74)` | 纯渲染器：分组、折行、截断、配色标记全部算成 `RenderSummary`，不打印、不碰控制台；可直接逐行断言 `plain` / `markup` |
+| `print_summary(records, *, console=None, policy=AUTO, sink="auto", stream=None, ...)` | 调 `render_summary` 后选 sink 落地（`console` / `plain` / `logger` / `auto`），返回 `RenderSummary`；`show_info=True` 时含信息/排版/字体/图形/页面提示，`show_hints=True` 时含错误/警告汇总与可执行建议；`hint_style="brief"/"full"` 控制一行版或完整版；`show_footer=False` 可关闭统一页脚；`width` 可覆盖默认 74 列 |
+| `format_summary_plain(summary)` / `format_summary_markup(summary)` / `format_summary_ansi(summary, *, color=True)` | 把 `RenderSummary` 全部行拼接成纯文本 / rich markup 源串 / 带 ANSI 转义色的字符串；`color=False` 或 rich 不可用时退回纯文本 |
+| `ColorPolicy` / `build_default_console(policy, *, width=None, file=None)` | 颜色策略枚举（`AUTO` / `ALWAYS` / `NEVER`）；按策略 + 环境变量 + TTY 当场创建 Console sink，rich 缺失回退纯文本；不缓存全局 |
 | `format_footer(has_errors=False, *, language=None)` | 返回统一「下一步」页脚文案；`has_errors=True` 时提示先修 ERROR；`language="zh"/"en"` 仅本次调用临时覆盖语言（不污染上下文），`None` 沿用当前上下文 |
-| `show_log_entries(entries, ..., width=74)` | 逐条日志条目可视化展示，支持 `ParsedLog` / `ToolResultReport` / `ReportEntry`；`width` 与 `print_summary` 一致 |
 | `format_editor_jumps(entries)` | 生成 `file:line: message` 的编辑器跳转列表 |
 | `log_editor_jumps(entries)` | 通过 logging 输出编辑器跳转列表 |
 | `set_summary_language(lang, translate_fn=None)` | 设置**当前上下文**的摘要语言（zh/en）或自定义翻译函数；线程/协程之间互不影响 |
 | `load_config(explicit=None, *, no_config=False, cwd=None, lang="zh")` | 发现并加载 `pytexlogs.toml` / `[tool.pytexlogs]`，返回 `Config`（`ignore` 为 `IgnoreSpec` 元组，可直接传 `run_pipeline(ignore_specs=...)`）；配置非法抛 `ConfigError`；`lang` 只影响错误/警告文案语言。集成方可用它把项目配置注入构建诊断，与独立 CLI 保持同一套过滤 |
+| `ParseError` | 解析/反序列化阶段的预期内失败（基线/报告结构非法等）；`ValueError` 子类，既有 `except ValueError` 调用方无需改动；编程错误仍为 `TypeError` |
 
 ### 2. 解析器管理器 / 自定义注册（Extension API）
 

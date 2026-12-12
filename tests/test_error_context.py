@@ -6,7 +6,7 @@ import io
 import json
 
 from pytexlogs.core.models import ParsedLog
-from pytexlogs.display import print_summary
+from pytexlogs.display import format_summary_plain, print_summary
 from pytexlogs.exporters.json_exporter import to_json
 from pytexlogs.parsers.latex import LatexLogParser
 
@@ -36,21 +36,27 @@ def test_error_frame_keeps_context_without_changing_text() -> None:
 
 def test_summary_shows_context_only_when_requested() -> None:
     parsed = _parsed()
-    shown = print_summary(
-        [parsed],
-        show_context=True,
-        show_footer=False,
-        use_logger=False,
-        stream=io.StringIO(),
+    shown = format_summary_plain(
+        print_summary(
+            [parsed],
+            show_context=True,
+            show_footer=False,
+            use_logger=False,
+            stream=io.StringIO(),
+            sink="plain",
+        )
     )
     assert "↳ Runaway argument?" in shown
 
-    hidden = print_summary(
-        [parsed],
-        show_context=False,
-        show_footer=False,
-        use_logger=False,
-        stream=io.StringIO(),
+    hidden = format_summary_plain(
+        print_summary(
+            [parsed],
+            show_context=False,
+            show_footer=False,
+            use_logger=False,
+            stream=io.StringIO(),
+            sink="plain",
+        )
     )
     assert "↳" not in hidden
 
