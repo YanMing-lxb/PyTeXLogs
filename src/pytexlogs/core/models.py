@@ -336,7 +336,7 @@ class ReportEntry:
         )
 
 
-def _fill_report_rule_ids(entries: list[ReportEntry], tool_name: str) -> None:
+def fill_report_rule_ids(entries: list[ReportEntry], tool_name: str) -> None:
     """补齐报告条目的稳定规则 ID；结构化识别优先于 hints 文本回退。"""
     if not entries:
         return
@@ -416,7 +416,7 @@ class ToolResultReport:
         **唯一**的转换点，0.5 的 CLI 里原本还另抄了一份。
         """
         entries = [ReportEntry.from_log_entry(e) for e in parsed.entries]
-        _fill_report_rule_ids(entries, parsed.tool_name)
+        fill_report_rule_ids(entries, parsed.tool_name)
         error_count = sum(1 for e in entries if e.level == LogLevel.ERROR.value)
         warning_count = sum(1 for e in entries if e.level == LogLevel.WARNING.value)
         importance: str = "high" if error_count else "medium" if warning_count else parsed.importance
@@ -441,6 +441,18 @@ class ToolResultReport:
     def from_tool_result(cls, result: Any) -> ToolResultReport:
         """把运行时 ``ToolResult`` 折成报告模型；旧调用方可继续用 ``from_parsed_log``。"""
         return result.to_report()
+
+
+class ParseError(ValueError):
+    """解析/反序列化阶段的预期内失败。
+
+    用于「输入本身可读，但结构不符合解析契约」的场景：报告顶层/条目/baseline
+    形状非法、上下文解析中断等。它继承 :class:`ValueError`，因此既有
+    ``except ValueError`` 的调用方（CLI 退出码口径）无需改动即可继续捕获。
+
+    区别于 :class:`TypeError`：后者表示调用方传了错误类型的编程错误；本异常只
+    覆盖「预期内、可向用户解释」的输入问题。
+    """
 
 
 @dataclass(slots=True)
@@ -593,7 +605,7 @@ class ToolResult(_EntryHolder):
     def to_report(self) -> ToolResultReport:
         """把运行时结果折成报告模型（统一转换点，替代各处手写的字典转换）。"""
         entries = [ReportEntry.from_log_entry(entry) for entry in self.entries]
-        _fill_report_rule_ids(entries, self.tool_name)
+        fill_report_rule_ids(entries, self.tool_name)
         stats = {"entries_count": self.stats.entries_count, **self.stats.stats}
         from .stats import recompute_stats
 

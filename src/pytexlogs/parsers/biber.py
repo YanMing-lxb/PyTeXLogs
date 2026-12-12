@@ -1,11 +1,14 @@
 """Biber 参考文献 .bcf 日志解析器实现。"""
 
+import logging
 import re
 from pathlib import Path
 from typing import Any
 
 from ..core.models import BaseLogParser, LogEntry, LogLevel, ParsedLog
 from .path_utils import resolve_relative_path_from
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "BIBER_WARNING_HINTS",
@@ -208,6 +211,6 @@ class BiberParser(BaseLogParser):
                 for elem in root.iter()
                 if (elem.tag.endswith("}citekey") or elem.tag == "citekey") and elem.text
             )
-        except Exception:  # noqa: BLE001,S110
-            pass
+        except Exception as exc:  # noqa: BLE001,S110 — bcf 解析失败按无 citekey 处理
+            logger.debug("bcf parse failed after %s: %s", type(exc).__name__, exc)
         return result

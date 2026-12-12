@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import time
@@ -11,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from pytexlogs.core import parse_cache
+from pytexlogs.core.models import ParsedLog
 from pytexlogs.easy import parse_log_file
 from pytexlogs.parsers.latex import LatexLogParser
 
@@ -262,3 +264,84 @@ def test_prune_respects_file_count(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.delenv("PYTEXLOGS_CACHE_MAX_MB", raising=False)
     parse_cache._prune(tmp_path)
     assert sorted(p.name for p in tmp_path.glob("*.json")) == ["2.json", "3.json"]
+
+
+def test_below_threshold_prune_is_not_invoked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """未超文件数/体积上限时，写入不再全目录 glob+stat 触发淘汰。"""
+    monkeypatch.setenv("PYTEXLOGS_CACHE_MIN_KB", "0")
+    monkeypatch.setenv("PYTEXLOGS_CACHE_MAX_MB", "64")
+    parse_cache.clear_cache()
+    calls: list[Path] = []
+    monkeypatch.setattr(parse_cache, "_prune", lambda directory: calls.append(directory))
+
+    for index in range(3):
+        log = tmp_path / f"main{index}.log"
+        log.write_text(f"! Error {index}\n", encoding="utf-8")
+        result = ParsedLog(tool_name="latex", source_path=str(log))
+        parse_cache.store(log, root_file="", parser_id="latex", result=result)
+
+    assert calls == []
+    assert len(_cache_files()) == 3
+
+
+def test_overwrite_keeps_ledger_count_and_size(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """同一签名重复写入覆盖既有缓存，记账数量不重复增加，体积按新文件计。"""
+    monkeypatch.setenv("PYTEXLOGS_CACHE_MIN_KB", "0")
+    parse_cache.clear_cache()
+    log = tmp_path / "main.log"
+    log.write_text("! First error.\n", encoding="utf-8")
+    result = ParsedLog(tool_name="latex", source_path=str(log))
+    # 同一文件连续解析两次：签名不变，第二次覆盖既有缓存文件。
+    parse_cache.store(log, root_file="", parser_id="latex", result=result)
+    parse_cache.store(log, root_file="", parser_id="latex", result=result)
+
+    key = parse_cache._ledger_key(parse_cache.cache_dir())
+    count, total = parse_cache._ledger[key]
+    cached = list(parse_cache.cache_dir().glob("*.json"))
+    assert count == 1
+    assert len(cached) == 1
+    assert total == cached[0].stat().st_size
+
+
+def test_over_threshold_invokes_prune(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """超体积预算时记账触发淘汰；淘汰后记账按真实目录重建。"""
+    monkeypatch.setenv("PYTEXLOGS_CACHE_MIN_KB", "0")
+    monkeypatch.setattr(parse_cache, "_MAX_FILES", 128)
+    monkeypatch.setattr(parse_cache, "_DEFAULT_MAX_BYTES", 120)
+    monkeypatch.delenv("PYTEXLOGS_CACHE_MAX_MB", raising=False)
+    parse_cache.clear_cache()
+    calls: list[Path] = []
+    monkeypatch.setattr(parse_cache, "_prune", lambda directory: calls.append(directory))
+
+    for index in range(3):
+        log = tmp_path / f"main{index}.log"
+        log.write_bytes(b"x" * 600)
+        result = ParsedLog(tool_name="latex", source_path=str(log))
+        parse_cache.store(log, root_file="", parser_id="latex", result=result)
+
+    assert calls, "超体积预算应触发淘汰"
+    assert all(directory == parse_cache.cache_dir() for directory in calls)
+    count, total = parse_cache._ledger[parse_cache._ledger_key(parse_cache.cache_dir())]
+    assert count <= 128
+
+
+def test_cache_failure_logs_debug_and_still_misses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """缓存损坏降级为未命中时，留下一条带异常类型的 debug 记录。"""
+    monkeypatch.setenv("PYTEXLOGS_CACHE_MIN_KB", "0")
+    parse_cache.clear_cache()
+    log = tmp_path / "main.log"
+    log.write_text("! First error.\n", encoding="utf-8")
+    result = ParsedLog(tool_name="latex", source_path=str(log))
+    parse_cache.store(log, root_file="", parser_id="latex", result=result)
+    target = _cache_files()[0]
+    target.write_text("{not json", encoding="utf-8")
+
+    caplog.set_level(logging.DEBUG, logger="pytexlogs.core.parse_cache")
+    hit = parse_cache.load(log, root_file="", parser_id="latex", fingerprint="")
+
+    assert hit is None
+    assert any("cache load miss" in record.message for record in caplog.records)

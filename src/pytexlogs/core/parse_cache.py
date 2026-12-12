@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import sys
 import tempfile
@@ -31,6 +32,8 @@ from typing import Any
 
 from ..version import __version__
 from .models import LogEntry, ParsedLog, level_from_value
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "CACHE_SCHEMA",
@@ -53,6 +56,48 @@ _DEFAULT_MAX_BYTES = 64 * 1024 * 1024
 
 #: 小于该体积的日志不写缓存：写入开销接近甚至超过一次重解析。
 _DEFAULT_MIN_BYTES = 128 * 1024
+
+#: 进程内轻量记账：目录解析键 → (文件数, 总字节数)。
+#: 只作“是否触发淘汰”的提示；删除决策仍由 ``_prune`` 扫描目录真实 stat 决定，
+#: 多进程并发带来的漂移不影响正确性（最多多淘汰或少淘汰一次）。
+_ledger: dict[str, tuple[int, int]] = {}
+
+
+def _ledger_key(directory: Path) -> str:
+    return str(directory.resolve())
+
+
+def _ledger_load(directory: Path) -> tuple[int, int]:
+    """首次在本进程访问该目录时读一次真实目录，之后走内存记账。"""
+    key = _ledger_key(directory)
+    if key not in _ledger:
+        count = 0
+        total = 0
+        for entry in directory.glob("*.json"):
+            try:
+                stat_result = entry.stat()
+            except OSError:
+                continue
+            if S_ISREG(stat_result.st_mode):
+                count += 1
+                total += stat_result.st_size
+        _ledger[key] = (count, total)
+    return _ledger[key]
+
+
+def _ledger_sync(directory: Path) -> None:
+    """淘汰后按目录真实状态重建记账，避免漂移累积。"""
+    count = 0
+    total = 0
+    for entry in directory.glob("*.json"):
+        try:
+            stat_result = entry.stat()
+        except OSError:
+            continue
+        if S_ISREG(stat_result.st_mode):
+            count += 1
+            total += stat_result.st_size
+    _ledger[_ledger_key(directory)] = (count, total)
 
 
 def _cached_line(raw: Any) -> int:
@@ -226,7 +271,8 @@ def load(
             importance=data.get("importance", "low"),
             stats=dict(data.get("stats") or {}),
         )
-    except Exception:  # noqa: BLE001 - 缓存是纯优化，任何异常都必须降级为未命中
+    except Exception as exc:  # noqa: BLE001 - 缓存是纯优化，任何异常都必须降级为未命中
+        logger.debug("cache load miss after %s: %s", type(exc).__name__, exc)
         return None
 
 
@@ -284,6 +330,10 @@ def store(
             return
         target = _cache_file(signature)
         target.parent.mkdir(parents=True, exist_ok=True)
+        # 写入前取记账快照：避免写入后扫描把新文件重复计入。
+        count, total = _ledger_load(target.parent)
+        existed = target.is_file()
+        old_size = target.stat().st_size if existed else 0
         # 原子写：先写同目录临时文件再 replace，避免并发进程读到半截 JSON。
         fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), suffix=".tmp")
         try:
@@ -293,8 +343,18 @@ def store(
         except BaseException:
             Path(tmp_name).unlink(missing_ok=True)
             raise
-        _prune(target.parent)
-    except Exception:  # noqa: BLE001 - 缓存写入失败不应影响解析结果
+        new_size = target.stat().st_size
+        key = _ledger_key(target.parent)
+        if existed:
+            _ledger[key] = (count, total - old_size + new_size)
+        else:
+            _ledger[key] = (count + 1, total + new_size)
+        ledger_count, ledger_total = _ledger[key]
+        budget = cache_max_bytes()
+        if ledger_count > _MAX_FILES or (budget > 0 and ledger_total > budget):
+            _prune(target.parent)
+    except Exception as exc:  # noqa: BLE001 - 缓存写入失败不应影响解析结果
+        logger.debug("cache store skipped after %s: %s", type(exc).__name__, exc)
         return
 
 
@@ -321,6 +381,7 @@ def _prune(directory: Path) -> None:
             stale.unlink(missing_ok=True)
             total -= size
             index += 1
+        _ledger_sync(directory)
     except OSError:
         return
 
@@ -332,6 +393,7 @@ def clear_cache() -> int:
         for entry in cache_dir().glob("*.json"):
             entry.unlink(missing_ok=True)
             removed += 1
+        _ledger.clear()
     except OSError:
         return removed
     return removed

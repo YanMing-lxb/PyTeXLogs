@@ -28,6 +28,7 @@ from .models import (
     ReportEntry,
     ReportWriteResult,
     ToolResultReport,
+    fill_report_rule_ids,
 )
 from .reftracker import RefChangeTracker
 from .stats import recompute_stats
@@ -250,7 +251,12 @@ def _infer_jobname(auxdir: str | Path, root_file: str | None) -> str | None:
     if logs:
         return logs[0].stem
 
-    tex_files = sorted((p for p in aux.glob("*.tex") if p.is_file()), key=lambda p: p.name)
+    # 候选排序：main.tex 最优先，其次文件名更短，最后按字母序；命中即返回，
+    # 不再读完目录里其余 .tex。无 documentclass 时兜底字母序第一个。
+    tex_files = sorted(
+        (p for p in aux.glob("*.tex") if p.is_file()),
+        key=lambda p: (p.name != "main.tex", len(p.name), p.name),
+    )
     for tex in tex_files:
         try:
             with tex.open(encoding="utf-8", errors="ignore") as f:
@@ -409,18 +415,9 @@ def run_pipeline(
 
 
 def _entry_to_report(entry: Any, tool_name: str = "") -> ReportEntry:
-    """把运行时条目对象统一转成报告条目（保留给旧调用/测试的兼容入口）。"""
-    if isinstance(entry, ReportEntry):
-        return entry
-    report = ReportEntry.from_log_entry(entry)
-    if report.rule_id is None:
-        from ..hints import rule_id_for_entry_text
-
-        report.rule_id = rule_id_for_entry_text(
-            report.text,
-            report.error_pos_text or "",
-            tool_name,
-        )
+    """把运行时条目对象统一转成报告条目；转换点只留在 models.py。"""
+    report = entry if isinstance(entry, ReportEntry) else ReportEntry.from_log_entry(entry)
+    fill_report_rule_ids([report], tool_name)
     return report
 
 
@@ -672,12 +669,12 @@ def _render_summary_stage(
     show_info: bool,
 ) -> int:
     """渲染终端摘要并返回耗时（毫秒）；只由 ``run_pipeline`` 调用。"""
-    from ..display.printer import print_report_summary
+    from ..display.printer import print_summary
 
     # 内部占位 jobname 只用于临时 auxdir，不能泄漏到 hint。
     hint_jobname = None if jobname == "pytexlogs_default_job" else jobname
     start = time.perf_counter()
-    print_report_summary(
+    print_summary(
         tool_reports,
         use_logger=False,
         non_quiet=True,

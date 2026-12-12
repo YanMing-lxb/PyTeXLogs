@@ -15,6 +15,7 @@ from .models import (
     ConfigIgnoredReport,
     LogLevel,
     ParsedPipelineReport,
+    ParseError,
     ParseFailure,
     PipelineMeta,
     ReferencesReport,
@@ -166,7 +167,7 @@ def load_baseline_report(path: str | Path, *, on_degraded: Callable[[str], None]
 
     - 完整报告：直接使用 ``tool_results``；该字段存在但为空数组也是合法基线。
     - CLI 列表形状：顶层只有 ``results``，把每项还原为 ``ToolResultReport``。
-    - 两者都没有：抛 ``ValueError``，由 CLI 转为可读错误（避免静默空基线）。
+    - 两者都没有：抛 :class:`~core.models.ParseError`，由 CLI 转为可读错误（避免静默空基线）。
 
     ``on_degraded`` 在命中列表形状时回调（参数为路径）：列表形状没有 ``rule_id``，
     比对只能退化为文本匹配，调用方据此提示用户而不是让它静默发生。
@@ -183,9 +184,9 @@ def load_baseline_report(path: str | Path, *, on_degraded: Callable[[str], None]
 
     raw_results = report.custom_fields.get("results")
     if raw_results is None:
-        raise ValueError("baseline 报告既不含 tool_results 也不含 results")
+        raise ParseError("baseline 报告既不含 tool_results 也不含 results")
     if not isinstance(raw_results, list):
-        raise ValueError("baseline 报告的 results 必须是数组")
+        raise ParseError("baseline 报告的 results 必须是数组")
     parsed_results: list[ToolResultReport] = []
     for item in raw_results:
         if not isinstance(item, dict):
@@ -199,4 +200,4 @@ def load_baseline_report(path: str | Path, *, on_degraded: Callable[[str], None]
 
 def _raise_baseline_item() -> Any:
     """``results`` 数组里的非对象项直接拒绝，避免把脏数据当空条目。"""
-    raise ValueError("baseline 报告的 results 每项必须是 JSON object")
+    raise ParseError("baseline 报告的 results 每项必须是 JSON object")

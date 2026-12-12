@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from pytexlogs.core.engine import run_pipeline
+from pytexlogs.core.engine import _infer_jobname, run_pipeline
 from pytexlogs.core.manager import LogParserManager
 from pytexlogs.core.models import BaseLogParser, ParsedLog
 from pytexlogs.core.reftracker import RefChangeTracker
@@ -38,6 +38,30 @@ def test_infer_jobname_prefers_largest_log(tmp_path: Path) -> None:
     )
 
     assert report.jobname == "z"
+
+
+def test_infer_jobname_prefers_main_tex(tmp_path: Path) -> None:
+    """无 .log 回退扫描 .tex 时，main.tex 比字母序靠前的候选更优先。"""
+    (tmp_path / "aaa.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
+    (tmp_path / "main.tex").write_text("\\documentclass{report}\n", encoding="utf-8")
+
+    assert _infer_jobname(tmp_path, None) == "main"
+
+
+def test_infer_jobname_skips_non_documentclass(tmp_path: Path) -> None:
+    """首个候选不含 documentclass 时继续扫描下一个，命中后返回其 stem。"""
+    (tmp_path / "aaa.tex").write_text("% 只是注释，没有 documentclass\n", encoding="utf-8")
+    (tmp_path / "bbb.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
+
+    assert _infer_jobname(tmp_path, None) == "bbb"
+
+
+def test_infer_jobname_falls_back_to_first_tex(tmp_path: Path) -> None:
+    """所有 .tex 都不含 documentclass 时，兜底字母序第一个的 stem。"""
+    (tmp_path / "bbb.tex").write_text("% 注释\n", encoding="utf-8")
+    (tmp_path / "aaa.tex").write_text("% 注释\n", encoding="utf-8")
+
+    assert _infer_jobname(tmp_path, None) == "aaa"
 
 
 def test_no_unused_tempdir_when_auxdir_given(monkeypatch, tmp_path: Path) -> None:

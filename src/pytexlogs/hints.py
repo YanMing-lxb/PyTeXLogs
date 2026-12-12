@@ -2005,8 +2005,13 @@ def _build_rule_hint(rule: _Rule, context: Any, tool: str) -> Hint | None:
     return rule.build(context)
 
 
+@lru_cache(maxsize=8192)
 def _hint_for_text_raw(text: str, tool_name: str = "") -> Hint | None:
-    """内部实现：按规则表给出建议（不做上下文替换）。"""
+    """内部实现：按规则表给出建议（不做上下文替换）。
+
+    原始 ``Hint`` 是 frozen 数据，上下文替换与本地化都返回新实例，因此可安全缓存；
+    缓存键含 tool_name，避免跨工具误命中。
+    """
     normalized = _prepare_hint_text(text)
     if normalized is None:
         return None

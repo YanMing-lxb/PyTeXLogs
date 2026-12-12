@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import platform
 import shutil
 import subprocess
@@ -15,6 +16,8 @@ from ..core import parse_cache
 from ..core.registry import LogParserRegistry
 from ..version import __version__
 from .cache_cli import _human, _snapshot
+
+logger = logging.getLogger("pytexlogs.cli")
 
 __all__ = ["run_doctor"]
 
@@ -80,6 +83,7 @@ def _parsers() -> list[str]:
     try:
         return LogParserRegistry.get_instance().all_step_names()
     except Exception as exc:  # noqa: BLE001 - doctor 不应因扩展 parser 崩溃
+        logger.debug("parser registry listing failed after %s: %s", type(exc).__name__, exc)
         return [f"<error: {type(exc).__name__}: {exc}>"]
 
 
@@ -90,6 +94,7 @@ def _config_status() -> dict[str, Any]:
 
         config = load_config()
     except Exception as exc:  # noqa: BLE001 - 配置写坏也要能体检
+        logger.debug("config load failed after %s: %s", type(exc).__name__, exc)
         return {"found": False, "error": f"{type(exc).__name__}: {exc}"}
     if config.path is None:
         return {"found": False}

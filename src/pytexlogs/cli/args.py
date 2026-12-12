@@ -9,6 +9,7 @@
 """
 
 import argparse
+import logging
 import os
 import shlex as _shlex
 import shutil
@@ -18,6 +19,8 @@ from typing import Any, NoReturn
 
 from ..core.models import LogLevel
 from ..version import __version__
+
+logger = logging.getLogger("pytexlogs.cli")
 
 __all__ = [
     "_SEVERITY_LEVEL",
@@ -77,7 +80,8 @@ def shlex_split(s: str) -> list[str]:
     """
     try:
         return _shlex.split(s, posix=os.name != "nt")
-    except Exception:
+    except Exception as exc:  # 分词失败回退空格切分，不阻断编辑器命令
+        logger.debug("shlex split failed after %s, fallback to whitespace: %s", type(exc).__name__, exc)
         return s.split()
 
 
