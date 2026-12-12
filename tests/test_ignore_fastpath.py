@@ -105,3 +105,48 @@ def test_apply_ignore_without_counts_keeps_filtering() -> None:
     assert counts_with == [1, 1]
     # 未展示统计时允许不完整，但仍保留与规则列表一致的形状。
     assert len(counts_without) == len(rules)
+
+
+def test_apply_ignore_without_rules_returns_unchanged() -> None:
+    report = _report("anything")
+    filtered, counts = apply_ignore([report], [], language="en")
+    assert filtered[0] is report
+    assert counts == []
+
+
+def test_file_pattern_skips_entry_with_missing_file() -> None:
+    entry = ReportEntry(level="warning", file=None, text="Overfull \\hbox")
+    report = ToolResultReport(tool_name="pdflatex", entries=[entry], stats={})
+    filtered, counts = apply_ignore([report], [IgnoreSpec(file="*.tex")], language="en")
+    assert filtered[0].entries == [entry]
+    assert counts == [0]
+
+
+def test_tool_mismatch_keeps_entry() -> None:
+    report = ToolResultReport(
+        tool_name="lualatex",
+        entries=[_entry("! Emergency stop.")],
+        stats={},
+    )
+    filtered, counts = apply_ignore(
+        [report],
+        [IgnoreSpec(tool="pdflatex", text="Emergency stop")],
+        language="en",
+    )
+    assert filtered[0].entries == report.entries
+    assert counts == [0]
+
+
+def test_entry_rule_id_direct_match_filters() -> None:
+    entry = ReportEntry(level="error", file="main.tex", text="Fatal", rule_id="fatal")
+    report = ToolResultReport(tool_name="pdflatex", entries=[entry], stats={})
+    filtered, counts = apply_ignore([report], [IgnoreSpec(rule="fatal")], language="en")
+    assert filtered[0].entries == []
+    assert counts == [1]
+
+
+def test_fully_kept_report_reuses_original_object() -> None:
+    report = _report("unrelated info")
+    filtered, counts = apply_ignore([report], [IgnoreSpec(text="ZZZ_NOMATCH")], language="en")
+    assert filtered[0] is report
+    assert counts == [0]
