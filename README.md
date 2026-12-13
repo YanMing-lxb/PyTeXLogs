@@ -350,6 +350,7 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `sniff_index_tool(path)` | 判断 `.ilg` 来自 makeindex 还是 xindy |
 | `filter_severity(entries, min_level=WARNING)` | 按严重度裁剪日志条目 |
 | `run_pipeline(...)` | 完整 pipeline：发现→解析→引用→ignore→汇总→摘要→报告一体化（推荐）；显式参数覆盖项目配置；`ignore_specs` 与 CLI `[[ignore]]` 同语义；`show_hints`/`show_info` 控制摘要；`write_report_file=True` 写报告；`include_references=False` 跳过引用跟踪和状态回写 |
+| `run_persisted_report(..., *, write_report_file=None, preserve_on_unavailable=True, report_path=None)` | 编排型入口：先不落盘解析，再按日志可用性决定是否写报告；不可用且保留旧报告时不落盘、旧文件原样保留，可用时原子写盘、失败留旧文件。其余参数与 `run_pipeline` 同名透传；`report_write.ok` 仍是唯一成功判据 |
 | `hint_for_text(text, ...)` | 按一条日志文本给出 `Hint`；无匹配返回 `None`。可传 `jobname` / `root_file` / `language` / `tool_name` 替换命令模板与隔离工具作用域 |
 | `hint_for_entry(entry, ...)` | 对 `LogEntry` 给出 `Hint`；优先采用条目自带的 `rule_id` |
 | `detect_missing_package(text)` | 从日志文本中识别缺失的宏包/文档类名；识别不到返回 `None` |
@@ -363,6 +364,7 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `set_summary_language(lang, translate_fn=None)` | 设置**当前上下文**的摘要语言（zh/en）或自定义翻译函数；线程/协程之间互不影响 |
 | `load_config(explicit=None, *, no_config=False, cwd=None, lang="zh")` | 发现并加载 `pytexlogs.toml` / `[tool.pytexlogs]`，返回 `Config`（`ignore` 为 `IgnoreSpec` 元组，可直接传 `run_pipeline(ignore_specs=...)`）；配置非法抛 `ConfigError`；`lang` 只影响错误/警告文案语言。`Config` 另提供 `ignore_specs`（`ignore` 别名）、`pipeline_kwargs()`（映射 `ignore/lang/width/max_entries`，未配置键不写入）与 `unsupported_fields()` |
 | `find_config_file(cwd=None)` | 按父目录链发现配置文件（遇 `.git` 停止，排除无 `[tool.pytexlogs]` 的 `pyproject.toml`）；未找到返回 `None` |
+| `config_fingerprint(path)` | 纯 stat 缓存指纹 `(路径字符串, st_mtime_ns, st_size)`；`None`/不存在/stat 失败返回 `("", 0, 0)`；缓存表与失效生命周期由调用方持有 |
 | `ParseError` | 解析/反序列化阶段的预期内失败（基线/报告结构非法等）；`ValueError` 子类，既有 `except ValueError` 调用方无需改动；编程错误仍为 `TypeError` |
 
 ### 2. 解析器管理器 / 自定义注册（Extension API）

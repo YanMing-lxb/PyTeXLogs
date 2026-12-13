@@ -140,9 +140,10 @@ for tool in report.tool_results:
 ```python
 load_config(explicit=None, *, no_config=False, cwd=None, lang="zh") -> Config
 find_config_file(cwd=None) -> Path | None
+config_fingerprint(path) -> tuple[str, int, int]
 ```
 
-发现顺序与 CLI 一致：从 `cwd` 向上找 `pytexlogs.toml`（优先），其次 `pyproject.toml` 里的 `[tool.pytexlogs]`，遇到 `.git` 停止。`explicit` 指定文件时不做发现；`no_config=True` 直接返回空 `Config`。`lang` 只影响**错误/警告文案**语言，不改变配置内容。`find_config_file` 只定位、不解析校验，找不到返回 `None`。
+发现顺序与 CLI 一致：从 `cwd` 向上找 `pytexlogs.toml`（优先），其次 `pyproject.toml` 里的 `[tool.pytexlogs]`，遇到 `.git` 停止。`explicit` 指定文件时不做发现；`no_config=True` 直接返回空 `Config`。`lang` 只影响**错误/警告文案**语言，不改变配置内容。`find_config_file` 只定位、不解析校验，找不到返回 `None`。`config_fingerprint(path)` 是纯 stat 指纹 `(路径字符串, st_mtime_ns, st_size)`，`None` / 不存在 / stat 失败返回 `("", 0, 0)`；调用方用它做缓存失效，缓存表及其生命周期由调用方持有。
 
 `Config` 字段：`path`、`lang`、`width`、`severity`、`fail_on`、`baseline`、`ignore`（`tuple[IgnoreSpec, ...]`）、`max_entries`、`max_warnings`、`max_rule`、`max_non_error`、`warnings`（未知键等提示）。归一出口：
 
@@ -177,7 +178,11 @@ report = run_pipeline(
 ```python
 write_report(report, path) -> Path | None      # 原子写；失败返回 None，不留临时文件
 load_report(path) -> ParsedPipelineReport      # 旧版本/旧形状直接拒绝
+run_persisted_report(..., *, write_report_file=None, preserve_on_unavailable=True,
+                     report_path=None) -> ParsedPipelineReport
 ```
+
+`run_persisted_report` 是编排型入口：先以不落盘方式跑 `run_pipeline`，再按日志可用性决定是否写报告。`write_report_file` 不为 `True` 时不写盘；日志可用时原子写盘，失败保留旧文件；日志不可用且 `preserve_on_unavailable=True` 时不落盘、磁盘旧报告原样保留，置 `False` 则按无条件语义写盘。其余参数与 `run_pipeline` 同名透传。底层 `run_pipeline`（纯解析）与 `write_report`（原子写）原语保持不变；`report.report_write.ok` 仍是唯一成功判据，库不主动删除任何报告文件。
 
 报告 schema 版本见 `core.models.REPORT_SCHEMA_VERSION`（当前为 4）；默认报告文件名模板为
 `core.models.REPORT_FILENAME_TEMPLATE`（`{jobname}.pytexlogs-report.json`）。`load_report` 只接受
@@ -219,7 +224,7 @@ report_to_issues(obj, *, max_entries=None, min_level=None) -> list[dict]
 - 视图只读、不复制条目；返回的列表是新列表，追加/筛选不会改坏报告内部状态。
 - `report_to_issues` 只接受 `ParsedPipelineReport` / `ToolResultReport` / `ToolResult` / `ParsedLog` / `LogEntry` 或其列表；传入 dict / 字符串 / None 等其它类型抛 `TypeError`。处理顺序：先按 `min_level` 过滤 → 再按严重度/文件/行号排序 → 最后按 `max_entries` 截断。issue 视图固定 `level/file/line/text/rule_id`，正文单行归一，`rule_id` 为空省略该键。序列化器不重跑 hints 兜底，`rule_id` 应在报告构造阶段预填。
 - 元数据派生访问器：`report.is_available` / `report.is_complete` 直通 `pipeline`；`pipeline.parse_failure_steps()` / `pipeline.parse_failures_text()`；`ParseFailure.short_text()`。
-- `severity_totals` 跨类别统计全部等级条目数与 `total`，由条目实时派生；它是只读属性而非 dataclass 字段，`report_to_dict` / 写盘 JSON 不输出；按类别分桶的 `severity_counts` 契约不变。
+- `severity_totals` 跨类别统计全部等级条目数与 `total`，由条目实时派生；它是只读属性而非 dataclass 字段，`report_to_dict` / 写盘 JSON 不输出。键集合固定为全部 `LogLevel.value` 加 `total`，是跨类别的扁平合计，消费方无需再按 `severity_counts` 二次分桶；按类别分桶的 `severity_counts` 契约不变。
 - `parsed_logs(entries=...)` 传子集时按条目所属工具归属过滤还原，不属于本报告的条目被跳过；`entries=None` 为全量现状。
 - `ParsedPipelineReport` 是纯数据快照：同一报告可多次渲染、写盘或导出，不会反向触发 pipeline 重跑；进程内 memo 只缓存未改动日志的解析结果，不缓存报告本身。
 
@@ -307,9 +312,11 @@ ProjectStateStore(auxdir, jobname=None, *, filename=".pytexlogs-state.json", loc
 ```python
 from pytexlogs import ProjectStateStore
 
+# 外部工具（如 pytexmk）只在自己的顶层命名空间键下读写，不碰 pytexlogs 段。
 store = ProjectStateStore("Auxiliary", jobname="main")
-build = store.get_section("mybuild", "build")
-store.update_section("mybuild", "build", fingerprint="abc123")
+build = store.get_section("pytexmk", "build")   # 缺失/类型异常返回空字典
+build["fingerprint"] = "abc123"
+store.update_section("pytexmk", "build", **build)
 ```
 
 约定：状态文件按 `auxdir` 定位，同一 auxdir 下的多个 jobname 共享一份文件；schema 版本不符时 `load()` 返回空骨架并拒绝覆盖写盘，不要绕过它直接写 JSON。

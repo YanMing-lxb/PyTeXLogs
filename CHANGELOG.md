@@ -101,6 +101,10 @@
   合计各等级与 `total`，不写入 JSON 序列化。
 - **状态存储段直读**：`ProjectStateStore.get_section(namespace, section)` 与
   `update_section` 对称的只读入口，段缺失或类型异常返回空字典。
+- **编排型写报告入口**：`run_persisted_report(..., write_report_file=None,
+  preserve_on_unavailable=True)` 先解析再按日志可用性决定是否落盘；不可用且保留旧报告时
+  不落盘、旧文件原样保留，可用时原子写盘、失败留旧文件。底层 `run_pipeline` / `write_report`
+  原语保持不变，`report_write.ok` 仍是唯一成功判据。
 - **issue 序列化**：`entry_to_dict(entry, view="issue")`（固定
   `level/file/line/text/rule_id`，文本单行归一，rule_id 为空省略键）；
   `report_to_issues(obj, *, max_entries=None, min_level=None)` 接受
@@ -109,7 +113,9 @@
 - **配置归一与发现**：`Config.ignore_specs`（= `ignore` 别名）、`Config.pipeline_kwargs()`
   （把 `ignore/lang/width/max_entries` 映射为 pipeline 入参，未配置键不写入）、
   `Config.unsupported_fields()`；`find_config_file(cwd=None)` 按父目录链发现配置文件
-  （遇 `.git` 停止，排除无 `[tool.pytexlogs]` 的 `pyproject.toml`）。
+  （遇 `.git` 停止，排除无 `[tool.pytexlogs]` 的 `pyproject.toml`）；
+  `config_fingerprint(path)` 返回纯 stat 指纹 `(路径, st_mtime_ns, st_size)`，
+  缺失/`None`/stat 失败返回 `("", 0, 0)`，缓存表与失效生命周期由调用方持有。
 - **元数据派生访问器**：`PipelineMeta.is_available` / `is_complete` /
   `parse_failure_steps()` / `parse_failures_text()`；`ParseFailure.short_text()`；
   `ParsedPipelineReport.is_available` / `is_complete` 直通委托。

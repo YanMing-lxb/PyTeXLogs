@@ -358,6 +358,7 @@ with `from pytexlogs import ...`:
 | `sniff_index_tool(path)` | Decide whether an `.ilg` was written by makeindex or xindy |
 | `filter_severity(entries, min_level=WARNING)` | Filter log entries by severity |
 | `run_pipeline(...)` | Full pipeline: discover → parse → references → ignore → aggregate → summarize → report (recommended); explicit arguments override project config; `ignore_specs` matches CLI `[[ignore]]`; `show_hints`/`show_info` control the summary; `write_report_file=True` writes a report; `include_references=False` skips reference tracking and state write-back |
+| `run_persisted_report(..., *, write_report_file=None, preserve_on_unavailable=True, report_path=None)` | Orchestration entry: parse without writing first, then persist a report only when the log is available; when unavailable and preserving, nothing is written and the old file stays intact; on success it writes atomically and keeps the old file on failure. Other arguments forward by the same names as `run_pipeline`; `report_write.ok` remains the sole success criterion |
 | `hint_for_text(text, ...)` | Produce a `Hint` for a log text line; `None` when no match. Optional `jobname` / `root_file` / `language` / `tool_name` replace command templates and isolate tool scope |
 | `hint_for_entry(entry, ...)` | Produce a `Hint` for a `LogEntry`; prefers the entry's own `rule_id` |
 | `detect_missing_package(text)` | Identify the missing package/class name from log text; `None` when not recognized |
@@ -371,6 +372,7 @@ with `from pytexlogs import ...`:
 | `set_summary_language(lang, translate_fn=None)` | Set the summary language for the current context (zh/en) or a custom translation function; isolated across threads/tasks |
 | `load_config(explicit=None, *, no_config=False, cwd=None, lang="zh")` | Discover and load `pytexlogs.toml` / `[tool.pytexlogs]`, returning a `Config` (`ignore` as an `IgnoreSpec` tuple, directly usable as `run_pipeline(ignore_specs=...)`); invalid config raises `ConfigError`; `lang` only affects error/warning message language. `Config` also exposes `ignore_specs`, `pipeline_kwargs()` (maps `ignore/lang/width/max_entries`; unset keys are omitted) and `unsupported_fields()` |
 | `find_config_file(cwd=None)` | Discover the config file up the parent chain (stops at `.git`, excludes `pyproject.toml` without `[tool.pytexlogs]`); returns `None` when not found |
+| `config_fingerprint(path)` | Pure-stat cache fingerprint `(path string, st_mtime_ns, st_size)`; `("", 0, 0)` for `None` / missing / stat failure; the cache table and its lifecycle are owned by the caller |
 | `ParseError` | Expected parse/deserialization failure (invalid baseline/report shape); a `ValueError` subclass, so existing `except ValueError` callers keep working; programming errors remain `TypeError` |
 
 ### 2. Parser Manager / Custom Registration (Extension API)
