@@ -6,9 +6,11 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from _entry_helpers import make_entry
 
+from pytexlogs.cli.commands.diff import diff_reports, run
 from pytexlogs.core.models import LogEntry, ParsedPipelineReport, PipelineMeta, ToolResultReport
 from pytexlogs.core.report import write_report
 
@@ -182,3 +184,97 @@ def test_diff_failed_steps_added_is_regression(tmp_path: Path) -> None:
     proc = _run(tmp_path, str(old), str(new), "--fail-on-regression")
     assert proc.returncode == 1
     assert "新增失败步骤：pdflatex" in proc.stdout
+
+
+def _args(
+    old: Path,
+    new: Path,
+    *,
+    fmt: str = "text",
+    output: Path | None = None,
+    fail_on_regression: bool = False,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        old=str(old),
+        new=str(new),
+        format=fmt,
+        output=None if output is None else str(output),
+        fail_on_regression=fail_on_regression,
+    )
+
+
+def test_diff_reports_direct_returns_outcomes_and_entries(tmp_path: Path) -> None:
+    old = tmp_path / "old.json"
+    new = tmp_path / "new.json"
+    _report(old, [_entry("warning", 10, "Overfull \\hbox (3.0pt too wide)", "overfull_hbox")], outcome="ok")
+    _report(
+        new,
+        [_entry("error", 12, "Undefined control sequence", "undefined_control_sequence")],
+        outcome="truncated",
+        failed_steps=["pdflatex"],
+    )
+
+    result = diff_reports(old, new)
+    assert result.old_outcome == "ok"
+    assert result.new_outcome == "truncated"
+    assert result.outcome_regressed is True
+    assert result.failed_steps_added == ["pdflatex"]
+    assert result.regressed is True
+    assert [e.rule_id for e in result.added] == ["undefined_control_sequence"]
+    assert [e.rule_id for e in result.fixed] == ["overfull_hbox"]
+    data = result.to_dict()
+    assert data["summary"]["added"] == 1
+    assert data["summary"]["fixed"] == 1
+    assert data["added"][0]["level"] == "error"
+
+
+def test_diff_run_writes_text_file_with_outcome_change(tmp_path: Path, capsys) -> None:
+    old = tmp_path / "old.json"
+    new = tmp_path / "new.json"
+    output = tmp_path / "diff.txt"
+    _report(old, [], outcome="ok")
+    _report(new, [], outcome="truncated", failed_steps=["pdflatex"])
+
+    code = run(_args(old, new, output=output))
+    assert code == 0
+    text = output.read_text(encoding="utf-8")
+    assert "构建结局：ok → truncated（退化）" in text
+    assert "新增失败步骤：pdflatex" in text
+    assert capsys.readouterr().out == ""
+
+
+def test_diff_run_json_to_stdout_and_fail_on_regression(tmp_path: Path, capsys) -> None:
+    old = tmp_path / "old.json"
+    new = tmp_path / "new.json"
+    _report(old, [])
+    _report(new, [_entry("error", 5, "Undefined control sequence", "undefined_control_sequence")])
+
+    code = run(_args(old, new, fmt="json", fail_on_regression=True))
+    assert code == 1
+    data = json.loads(capsys.readouterr().out)
+    assert data["summary"]["added_errors"] == 1
+
+
+def test_diff_run_missing_and_invalid_are_usage_errors(tmp_path: Path, capsys) -> None:
+    missing = run(_args(tmp_path / "nope.json", tmp_path / "also-nope.json"))
+    assert missing == 2
+    assert "报告不存在" in capsys.readouterr().err
+
+    bad = tmp_path / "bad.json"
+    bad.write_text("not json", encoding="utf-8")
+    good = tmp_path / "good.json"
+    _report(good, [])
+    invalid = run(_args(bad, good))
+    assert invalid == 2
+    assert "报告格式不可用" in capsys.readouterr().err
+
+
+def test_diff_entry_without_rule_or_text_uses_empty_keys(tmp_path: Path) -> None:
+    old = tmp_path / "old.json"
+    new = tmp_path / "new.json"
+    _report(old, [])
+    _report(new, [_entry("info", 1, "", "")])
+
+    result = diff_reports(old, new)
+    assert len(result.added) == 1
+    assert not result.added[0].rule_id
