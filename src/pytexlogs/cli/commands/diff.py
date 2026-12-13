@@ -9,13 +9,18 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..core.models import ReportEntry
-from ..core.report import load_baseline_report
+from pytexlogs.core.models import LogEntry, LogLevel, level_from_value
+from pytexlogs.core.report import load_baseline_report
+
+
+def _level_value(entry: LogEntry) -> str:
+    """条目等级投影成字符串（枚举/字符串来源都归一）。"""
+    return level_from_value(entry.level).value
+
 
 _DIFF_MSG: dict[str, dict[str, str]] = {
     "zh": {
@@ -25,7 +30,6 @@ _DIFF_MSG: dict[str, dict[str, str]] = {
         "persisting": "持续",
         "report_missing": "报告不存在：{path}",
         "report_invalid": "报告格式不可用：{msg}",
-        "report_degraded": "提示：{path} 是 export 列表格式（没有 rule_id），只能按文本匹配比对；要按规则比对请用 --write-report 生成的完整报告",
         "outcome_changed": "构建结局：{old} → {new}（{trend}）",
         "trend_worse": "退化",
         "trend_better": "改善",
@@ -38,7 +42,6 @@ _DIFF_MSG: dict[str, dict[str, str]] = {
         "persisting": "Persisting",
         "report_missing": "Report not found: {path}",
         "report_invalid": "Unsupported report: {msg}",
-        "report_degraded": "note: {path} is an export list without rule_id, so entries can only be compared by text; use the full report from --write-report to compare by rule",
         "outcome_changed": "build outcome: {old} -> {new} ({trend})",
         "trend_worse": "regressed",
         "trend_better": "improved",
@@ -57,9 +60,9 @@ def _t(key: str, lang: str | None = None, **fields: str) -> str:
 
 @dataclass
 class DiffResult:
-    added: list[ReportEntry] = field(default_factory=list)
-    fixed: list[ReportEntry] = field(default_factory=list)
-    persisting: list[ReportEntry] = field(default_factory=list)
+    added: list[LogEntry] = field(default_factory=list)
+    fixed: list[LogEntry] = field(default_factory=list)
+    persisting: list[LogEntry] = field(default_factory=list)
     old_outcome: str = "unknown"
     new_outcome: str = "unknown"
     old_failed_steps: list[str] = field(default_factory=list)
@@ -77,17 +80,17 @@ class DiffResult:
 
     @property
     def added_errors(self) -> int:
-        return sum(1 for entry in self.added if entry.level == "error")
+        return sum(1 for entry in self.added if entry.level == LogLevel.ERROR)
 
     @property
     def regressed(self) -> bool:
         return bool(self.added_errors or self.outcome_regressed or self.failed_steps_added)
 
     def to_dict(self) -> dict[str, Any]:
-        def _entries(items: list[ReportEntry]) -> list[dict[str, Any]]:
+        def _entries(items: list[LogEntry]) -> list[dict[str, Any]]:
             return [
                 {
-                    "level": entry.level,
+                    "level": _level_value(entry),
                     "file": entry.file,
                     "line": entry.line,
                     "rule_id": entry.rule_id or "",
@@ -113,14 +116,14 @@ class DiffResult:
         }
 
 
-def _entry_keys(entry: ReportEntry) -> tuple[tuple[str, str], ...]:
+def _entry_keys(entry: LogEntry) -> tuple[tuple[str, str], ...]:
     """同一问题可能因规则 ID 升级而改变键；规则键与文本键同时参与匹配。
 
     键内纳入等级：同一规则/文案从 warning 升级为 error 不能算“持续”，
     否则等级退化会被 diff 静默吞掉。
     """
     file_part = entry.file or ""
-    level_part = entry.level or ""
+    level_part = _level_value(entry)
     keys: list[tuple[str, str]] = []
     if entry.rule_id:
         keys.append((file_part, f"rule:{entry.rule_id}:{level_part}"))
@@ -130,37 +133,28 @@ def _entry_keys(entry: ReportEntry) -> tuple[tuple[str, str], ...]:
     return tuple(keys)
 
 
-def _entry_identity(entry: ReportEntry) -> tuple[str, str, int, str, str]:
+def _entry_identity(entry: LogEntry) -> tuple[str, str, int, str, str]:
     return (
         entry.file or "",
-        entry.level,
+        _level_value(entry),
         entry.line or 0,
         " ".join((entry.text or "").split()),
         entry.rule_id or "",
     )
 
 
-def _collect(report: Any) -> list[ReportEntry]:
-    unique: dict[tuple[str, str, int, str, str], ReportEntry] = {}
+def _collect(report: Any) -> list[LogEntry]:
+    unique: dict[tuple[str, str, int, str, str], LogEntry] = {}
     for tool_result in report.tool_results:
         for entry in tool_result.entries:
             unique.setdefault(_entry_identity(entry), entry)
     return list(unique.values())
 
 
-def diff_reports(
-    old_path: str | Path,
-    new_path: str | Path,
-    *,
-    on_degraded: Callable[[str], None] | None = None,
-) -> DiffResult:
-    """读取两份报告并返回 added/fixed/persisting 与构建事实。
-
-    ``on_degraded`` 透传给 :func:`load_baseline_report`：某一侧是 export 列表
-    形状（无 ``rule_id``）时会回调，调用方据此提示“这里只能按文本比对”。
-    """
-    old_report = load_baseline_report(old_path, on_degraded=on_degraded)
-    new_report = load_baseline_report(new_path, on_degraded=on_degraded)
+def diff_reports(old_path: str | Path, new_path: str | Path) -> DiffResult:
+    """读取两份报告并返回 added/fixed/persisting 与构建事实。"""
+    old_report = load_baseline_report(old_path)
+    new_report = load_baseline_report(new_path)
     old_entries = _collect(old_report)
     new_entries = _collect(new_report)
 
@@ -195,7 +189,7 @@ def _format_text(result: DiffResult, lang: str | None = None) -> str:
         )
     ]
 
-    def _block(title_key: str, entries: list[ReportEntry], symbol: str) -> None:
+    def _block(title_key: str, entries: list[LogEntry], symbol: str) -> None:
         if not entries:
             return
         lines.append("")
@@ -203,7 +197,7 @@ def _format_text(result: DiffResult, lang: str | None = None) -> str:
         for entry in entries:
             location = f"{entry.file or '?'}:{entry.line or '?'}"
             rule = f" [{entry.rule_id}]" if entry.rule_id else ""
-            lines.append(f"  {symbol} ({entry.level}) {location}{rule} {entry.text}")
+            lines.append(f"  {symbol} ({_level_value(entry)}) {location}{rule} {entry.text}")
 
     _block("added", result.added, "+")
     _block("fixed", result.fixed, "-")
@@ -226,22 +220,16 @@ def _format_text(result: DiffResult, lang: str | None = None) -> str:
     return "\n".join(lines)
 
 
-def run_diff(args: Any, lang: str | None = None) -> int:
+def run(args: Any, lang: str | None = None) -> int:
     """执行 ``diff`` 子命令；返回 0/1/2。"""
-    degraded: list[str] = []
     try:
-        result = diff_reports(args.old, args.new, on_degraded=degraded.append)
+        result = diff_reports(args.old, args.new)
     except FileNotFoundError as exc:
         print(_t("report_missing", lang, path=str(exc.filename)), file=sys.stderr)
         return 2
     except (ValueError, OSError, TypeError) as exc:
         # TypeError 来自顶层不是 JSON object（数组/标量）；与格式错误一样降级为用法错误。
         print(_t("report_invalid", lang, msg=str(exc)), file=sys.stderr)
-        return 2
-
-    for path in degraded:
-        print(_t("report_degraded", lang, path=path), file=sys.stderr)
-    if degraded and getattr(args, "strict_baseline", False):
         return 2
 
     if args.format == "json":
