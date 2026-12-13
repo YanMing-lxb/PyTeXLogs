@@ -57,6 +57,7 @@ PUBLIC_API = [
     "ToolResultStats",
     "XindyParser",
     "build_default_console",
+    "config_fingerprint",
     "detect_missing_package",
     "filter_severity",
     "find_config_file",

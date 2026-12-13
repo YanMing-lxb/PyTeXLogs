@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pytexlogs import Config, IgnoreSpec, find_config_file, load_config
+from pytexlogs import Config, IgnoreSpec, config_fingerprint, find_config_file, load_config
 
 
 def test_pipeline_kwargs_maps_consumed_fields() -> None:
@@ -90,3 +90,26 @@ def test_load_config_and_find_use_same_order(tmp_path: Path) -> None:
     cfg = load_config(cwd=nested)
     assert cfg.path == found
     assert cfg.lang == "en"
+
+
+def test_config_fingerprint_existing_file(tmp_path: Path) -> None:
+    f = tmp_path / "pytexlogs.toml"
+    f.write_text('lang = "en"\n', encoding="utf-8")
+    path, mtime_ns, size = config_fingerprint(f)
+    assert path == str(f)
+    assert size == f.stat().st_size
+    assert mtime_ns == f.stat().st_mtime_ns
+
+
+def test_config_fingerprint_missing_and_none() -> None:
+    assert config_fingerprint(None) == ("", 0, 0)
+    assert config_fingerprint(Path("/no/such/file.toml")) == ("", 0, 0)
+
+
+def test_config_fingerprint_size_changes(tmp_path: Path) -> None:
+    f = tmp_path / "pytexlogs.toml"
+    f.write_text("a", encoding="utf-8")
+    _, _, size_before = config_fingerprint(f)
+    f.write_text("bb", encoding="utf-8")
+    _, _, size_after = config_fingerprint(f)
+    assert size_after > size_before
