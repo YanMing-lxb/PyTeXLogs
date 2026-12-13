@@ -112,7 +112,7 @@ def update_sha(manifest_path: Path, manifest: dict[str, Any]) -> int:
             case["sha256"] = digest
             changed += 1
     if changed:
-        manifest_path.write_text(_golden_text(manifest), encoding="utf-8")
+        manifest_path.write_text(_golden_text(manifest), encoding="utf-8", newline="\n")
     return changed
 
 
@@ -125,7 +125,7 @@ def update_golden(manifest_path: Path, manifest: dict[str, Any], golden_dir: Pat
         path = case_path(manifest_path, case)
         parsed = parser.parse_file(path)
         target = golden_dir / f"{case['id']}.json"
-        target.write_text(_golden_text(canonical(parsed, case["id"])), encoding="utf-8")
+        target.write_text(_golden_text(canonical(parsed, case["id"])), encoding="utf-8", newline="\n")
         written += 1
     return written
 
