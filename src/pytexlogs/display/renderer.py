@@ -40,11 +40,6 @@ from .formatter import (
 from .model import LineKind, RenderLine, RenderSummary, SummaryMeta
 
 
-def _entry_as_log_entry(entry: LogEntry) -> LogEntry:
-    """条目本就是 :class:`LogEntry`，退化为恒等。"""
-    return entry
-
-
 def _parsed_log_from_entries(
     entries: list[LogEntry],
     *,

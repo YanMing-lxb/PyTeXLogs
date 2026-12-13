@@ -343,12 +343,6 @@ def _display_path(file_part: str, cwd: str) -> str:
         return p.name
 
 
-def _format_entry(entry: LogEntry, cwd: str | None = None) -> str:
-    """返回纯字符串（不含 ANSI/rich）：file:line --> text。"""
-    file_part = _display_path(entry.file or "", cwd or str(Path.cwd()))
-    return f"{file_part}:{entry.line} --> {entry.text}"
-
-
 _ESCAPE_FN: Callable[[str], str] | None = None
 
 
