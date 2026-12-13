@@ -13,7 +13,7 @@ from .views import _msg
 
 __all__ = [
     "CONFIG_FLAGS",
-    "apply_project_config",
+    "apply_config",
     "explicit_config_flags",
     "explicit_flags",
     "has_errors",
@@ -76,7 +76,7 @@ def mentions_option(raw_argv: Sequence[str], flag: str) -> bool:
     return False
 
 
-def apply_project_config(args: Any, config: Any, raw_argv: Sequence[str]) -> None:
+def apply_config(args: Any, config: Any, raw_argv: Sequence[str]) -> None:
     """按「CLI 显式 > 配置 > argparse 默认」回填配置项。"""
     explicit = explicit_config_flags(raw_argv)
     for attribute, flag in CONFIG_FLAGS.items():

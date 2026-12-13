@@ -174,9 +174,6 @@ class ProjectStateStore:
 
     # ------------------------------------------------------------ 内部实现
 
-    #: 不属于任何工具的元数据键；仅剩这些键时说明状态文件已无业务数据
-    _META_KEYS = frozenset({"schema_version", "timestamp", "jobs"})
-
     def _update_section(self, namespace: str, section: str, updates: dict[str, Any]) -> bool:
         """更新 ``<namespace>.<section>`` 下的键；整段读-改-写都在锁内完成。
 
@@ -212,12 +209,8 @@ class ProjectStateStore:
         """整体设置 state[name]。"""
         state[name] = value
 
-    def _mutate(self, mutator, *, prune: bool = False) -> bool:
-        """在锁内读-改-写，原子落盘；任何异常都不外抛。
-
-        ``prune=True`` 时，若 mutator 执行后只剩元数据键，直接在锁内删除文件，
-        不再写入一个空壳。
-        """
+    def _mutate(self, mutator) -> bool:
+        """在锁内读-改-写，原子落盘；任何异常都不外抛。"""
         try:
             self.auxdir.mkdir(parents=True, exist_ok=True)
             with self._locked() as acquired:
@@ -234,12 +227,6 @@ class ProjectStateStore:
                     logger.warning("状态文件 schema 版本不兼容，放弃写入以免覆盖: %s", self.path)
                     return False
                 mutator(state)
-                if prune and not (set(state) - self._META_KEYS):
-                    try:
-                        self.path.unlink(missing_ok=True)
-                    except OSError as exc:
-                        logger.debug("删除空状态文件失败: %s (%s)", self.path, exc)
-                    return True
                 state["schema_version"] = SCHEMA_VERSION
                 if self.jobname:
                     state.setdefault("jobs", {})

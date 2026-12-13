@@ -12,7 +12,7 @@ import sys
 
 from ..base.version import __version__
 from ..core.models import LogLevel
-from ._adapters import apply_project_config, mentions_option, subparser_for
+from ._adapters import apply_config, mentions_option, subparser_for
 from ._pipeline import _BaselineUnavailable, _ReportWriteError
 from .args import _SEVERITY_LEVEL, build_parser
 from .bootstrap import configure_logging
@@ -54,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
 
     error_lang = getattr(args, "lang", None) or _default_lang()
     try:
-        project_config = load_config(
+        config = load_config(
             getattr(args, "config", None),
             no_config=bool(getattr(args, "no_config", False)),
             lang=error_lang,
@@ -62,9 +62,9 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(_msg("config_error", error_lang, msg=str(exc)), file=sys.stderr)
         return 2
-    for warning in project_config.warnings:
+    for warning in config.warnings:
         print(warning, file=sys.stderr)
-    apply_project_config(args, project_config, raw_argv)
+    apply_config(args, config, raw_argv)
 
     lang = getattr(args, "lang", None) or _default_lang()
 

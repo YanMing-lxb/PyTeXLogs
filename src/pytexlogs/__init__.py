@@ -9,7 +9,7 @@ Architecture rule (DO NOT BREAK):
 
 惰性导出（0.6.5 起）：
   本模块只急切导入 ``version``，其余名字通过 PEP 562 ``__getattr__`` 按需加载。
-  这样 ``import pytexlogs`` 不再为 ``--version`` / 帮助页付出全部 43 个模块的导入成本，
+  这样 ``import pytexlogs`` 不再为 ``--version`` / 帮助页付出全部模块的导入成本，
   而 ``from pytexlogs import X`` 与属性访问的语义保持不变（首次访问时导入并缓存）。
   新增公共名字时，必须同时补进 ``__all__`` 与 ``_LAZY``，否则访问会抛 AttributeError。
 """
@@ -233,6 +233,8 @@ if TYPE_CHECKING:  # pragma: no cover - 仅供类型检查器与 IDE 使用
         ParsedPipelineReport,
         ParseError,
         ParseFailure,
+        PipelineMeta,
+        ReportWriteResult,
         ToolResult,
         ToolResultReport,
         ToolResultStats,

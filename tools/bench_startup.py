@@ -160,11 +160,9 @@ def _build_cases() -> list[tuple[str, list[str], str | None]]:
         ),
         ("--version", [*cli, "--version"], None),
         ("--help", [*cli, "--help"], None),
-        ("--completion", [*cli, "--completion", "powershell"], None),
         ("check small", [*cli, "check", str(SMALL_LOG)], None),
         ("summary small", [*cli, "summary", str(SMALL_LOG)], None),
         ("export json", [*cli, "export", str(SMALL_LOG), "--format", "json"], None),
-        ("export sarif", [*cli, "export", str(SMALL_LOG), "--format", "sarif"], None),
         ("explain", [*cli, "explain", "Missing character"], None),
         ("check 3.4MB", [*cli, "check", str(big)], None),
     ]

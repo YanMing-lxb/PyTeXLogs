@@ -7,7 +7,7 @@
     uv run python tools/bench_ignore.py --sizes 1000 10000
 
 口径：
-- 每个场景固定生成 N 条 ``ReportEntry``，其中前 10% 文本含 ``warning``；
+- 每个场景固定生成 N 条 ``LogEntry``，其中前 10% 文本含 ``warning``；
 - ``rule`` 场景用 ``undefined_control``，文本均为唯一 noise，避免同一条目的
   hint 缓存掩盖真实匹配成本；
 - 计时前预热一次，计时时按 ``--runs`` 取中位数；
@@ -28,7 +28,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from pytexlogs.core.ignore import _rule_id_cached, apply_ignore
-from pytexlogs.core.models import ReportEntry, ToolResultReport
+from pytexlogs.core.models import LogEntry, ToolResultReport, level_from_value
 
 #: 场景名 → 规则定义。所有规则都显式带 rule/tool/file/text 四个属性，
 #: 与 config 解析出的对象形状保持一致。
@@ -52,8 +52,8 @@ def _make_rule(spec: dict[str, Any]) -> SimpleNamespace:
 
 def _make_reports(count: int) -> list[ToolResultReport]:
     entries = [
-        ReportEntry(
-            level="warning",
+        LogEntry(
+            level=level_from_value("warning"),
             file="chapter.tex",
             line=index,
             text=f"warning synthetic line {index}" if index < count // 10 else f"noise unique line {index}",
@@ -100,7 +100,10 @@ def measure(sizes: Sequence[int], runs: int) -> list[dict[str, Any]]:
                 scenario_reports = [
                     ToolResultReport(
                         tool_name="pdflatex",
-                        entries=[ReportEntry(level="warning", file="chapter.tex", line=1, text="same warning")] * count,
+                        entries=[
+                            LogEntry(level=level_from_value("warning"), file="chapter.tex", line=1, text="same warning")
+                        ]
+                        * count,
                         stats={"entries_count": count},
                     )
                 ]

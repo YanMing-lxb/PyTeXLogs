@@ -42,7 +42,7 @@ def _median_ms(action: Callable[[], object], runs: int) -> float:
 
 def measure(log: Path, runs: int) -> dict[str, object]:
     """测量单个日志的三种路径，返回一行结果。"""
-    from pytexlogs.core import parse_cache
+    from pytexlogs.core import cache as parse_cache
     from pytexlogs.easy import parse_log_file
 
     def parse_once() -> None:

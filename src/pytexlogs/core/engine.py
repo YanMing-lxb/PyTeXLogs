@@ -212,7 +212,7 @@ def run_pipeline(
     write_report_file: bool = False,
     report_path: str | Path | None = None,
     print_terminal: bool | None = None,
-    ref_tracker_translate_fn: Callable[[str], str] | None = None,
+    ref_translate_fn: Callable[[str], str] | None = None,
     caller_version: str | None = None,
     text_len_fn: Callable[[str], int] | None = None,
     ignore_specs: Sequence[Any] | None = None,
@@ -272,7 +272,7 @@ def run_pipeline(
     effective_show_hints = show_hints if show_hints is not None else opts.show_hints
     effective_show_info = show_info if show_info is not None else opts.show_info
 
-    effective_translate = ref_tracker_translate_fn if ref_tracker_translate_fn is not None else opts.ref_translate_fn
+    effective_translate = ref_translate_fn if ref_translate_fn is not None else opts.ref_translate_fn
 
     if ignore_specs is not None:
         effective_specs = _coerce_ignore_specs(ignore_specs)
@@ -317,7 +317,7 @@ def run_pipeline(
             write_report_file=write_report_file,
             report_path=report_path,
             print_terminal=print_terminal,
-            ref_tracker_translate_fn=effective_translate,
+            ref_translate_fn=effective_translate,
             caller_version=effective_caller_version,
             text_len_fn=text_len_fn,
             language=effective_language,
@@ -606,7 +606,7 @@ def _run_pipeline_impl(
     write_report_file: bool,
     report_path: str | Path | None,
     print_terminal: bool,
-    ref_tracker_translate_fn: Callable[[str], str] | None,
+    ref_translate_fn: Callable[[str], str] | None,
     caller_version: str,
     text_len_fn: Callable[[str], int] | None,
     language: str | None = None,
@@ -705,7 +705,7 @@ def _run_pipeline_impl(
         pipeline_meta.fls_missing_outputs = fls_report.missing_outputs
 
     if include_references:
-        ref_report, refs_ms = _track_references(auxdir_path, jobname, ref_tracker_translate_fn)
+        ref_report, refs_ms = _track_references(auxdir_path, jobname, ref_translate_fn)
         pipeline_meta.refs_ms = refs_ms
         pipeline_meta.references_tracked = True
     else:
