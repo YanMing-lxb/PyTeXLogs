@@ -6,11 +6,15 @@ BibTeX/Biber 的 `.blg` 只记录数据库文件名；解析出的路径要与�
 
 from pathlib import Path
 
+from ..core.paths import is_absolute_any
+
 
 def resolve_relative_path(filename: str, root_file: str) -> str:
     """把 ``filename`` 解析为相对 ``root_file`` 同目录的绝对路径。"""
     if not filename:
         return root_file
+    if is_absolute_any(filename):
+        return filename
     root_dir = Path(root_file).parent
     try:
         return str((root_dir / filename).resolve())
@@ -30,8 +34,12 @@ def resolve_relative_path_from(filename: str, root_file: str, source_hint: str |
         return root_file
 
     path = Path(filename)
+    # ``.blg`` 可能来自 Windows 构建：``C:\\refs.bib`` 在 POSIX 上不是绝对路径，
+    # 继续按本地目录拼接会得到不存在的混合路径；跨平台绝对路径原样保留。
     if path.is_absolute():
         return str(path)
+    if is_absolute_any(filename):
+        return filename
 
     dirs: list[Path] = []
     if source_hint:

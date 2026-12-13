@@ -7,18 +7,31 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 __all__ = [
     "derive_locations",
     "find_jobname_from_logs",
     "find_tex_in_dir",
+    "is_absolute_any",
     "iter_project_dirs",
     "other_job_logs",
 ]
 
 #: 目录模式找不到任何线索时的兜底 jobname。
 _DEFAULT_JOBNAME = "pytexlogs_default"
+
+
+def is_absolute_any(path: str | Path) -> bool:
+    """路径在 POSIX 或 Windows 任一约定下是否为绝对路径。
+
+    Windows 构建产出的 ``.log`` / ``.fls`` 可能在 Linux/macOS 上被解析，反之
+    亦然。只用 ``Path.is_absolute()`` 会把 ``C:/Users/...`` 当成相对路径再拼上
+    本地目录，得到 ``/aux/C:/Users/...`` 这种既不存在也无意义的混合路径；识别
+    出“另一种约定下的绝对路径”后原样保留，定位信息才不会失真。
+    """
+    raw = str(path)
+    return PurePosixPath(raw).is_absolute() or PureWindowsPath(raw).is_absolute()
 
 
 def find_tex_in_dir(d: Path) -> str | None:

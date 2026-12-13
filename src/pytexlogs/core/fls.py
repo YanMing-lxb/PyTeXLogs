@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .paths import is_absolute_any
+
 __all__ = ["FLSReport", "collect_fls_missing", "find_usable_fls", "inspect_fls", "parse_fls"]
 
 
@@ -71,13 +73,17 @@ def parse_fls(path: str | Path) -> dict[str, list[str]]:
         kind, _, raw = line.strip().partition(" ")
         if kind == "PWD":
             if raw:
+                # ``.fls`` 可能由另一类系统生成（Windows 的 ``C:/...`` 在 Linux 上
+                # 不是绝对路径），跨平台绝对路径按原样保留，不拼本地 auxdir。
                 pwd = Path(raw)
-                workdir = pwd if pwd.is_absolute() else (base / pwd)
+                workdir = pwd if (pwd.is_absolute() or is_absolute_any(raw)) else (base / pwd)
             continue
         if kind not in ("INPUT", "OUTPUT") or not raw:
             continue
         candidate = Path(raw)
-        resolved = str(candidate if candidate.is_absolute() else ((workdir or base) / candidate))
+        resolved = str(
+            candidate if (candidate.is_absolute() or is_absolute_any(raw)) else ((workdir or base) / candidate)
+        )
         target, seen = (inputs, seen_inputs) if kind == "INPUT" else (outputs, seen_outputs)
         if resolved not in seen:
             seen.add(resolved)
