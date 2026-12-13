@@ -94,9 +94,13 @@
   `error → 错误`）；`LevelMeta` 新增 `short_label` 与可选 `theme_key`（`error`/
   `warning`/`info` 对应外部 Theme 键，其余为 `None`，内置色值保留为回退）。
 - **报告条目标准视图**：`ToolResultReport.entries_by_level()` / `sorted_entries()`；
-  `ParsedPipelineReport.grouped_by_tool()` / `parsed_logs()`（按工具还原 `ParsedLog`
-  列表）/ `iter_entries()`（产出 `(ToolResultReport, LogEntry)`）/ `sorted_entries()` /
-  `entries_by_level()`。
+  `ParsedPipelineReport.grouped_by_tool()` / `parsed_logs(entries=None)`（按工具还原
+  `ParsedLog` 列表，传子集条目时按所属工具归属过滤）/ `iter_entries()`（产出
+  `(ToolResultReport, LogEntry)`）/ `iter_sorted_entries()`（排序且保留工具上下文）/
+  `sorted_entries()` / `entries_by_level()`；`severity_totals` 只读派生属性跨类别
+  合计各等级与 `total`，不写入 JSON 序列化。
+- **状态存储段直读**：`ProjectStateStore.get_section(namespace, section)` 与
+  `update_section` 对称的只读入口，段缺失或类型异常返回空字典。
 - **issue 序列化**：`entry_to_dict(entry, view="issue")`（固定
   `level/file/line/text/rule_id`，文本单行归一，rule_id 为空省略键）；
   `report_to_issues(obj, *, max_entries=None, min_level=None)` 接受

@@ -206,10 +206,12 @@ print("新增：", sorted(new - old))
 ```python
 # ToolResultReport / ParsedPipelineReport 上的标准视图（返回 LogEntry）
 report.sorted_entries() -> list[LogEntry]
+report.iter_sorted_entries() -> Iterable[tuple[ToolResultReport, LogEntry]]  # 排序且保留工具上下文
 report.entries_by_level(level) -> list[LogEntry]
 report.grouped_by_tool() -> list[ToolResultReport]      # 副本，改动不影响报告内部
-report.parsed_logs() -> list[ParsedLog]                  # 按工具分组还原，免手工桥接
+report.parsed_logs(entries=None) -> list[ParsedLog]     # 按工具分组还原；传子集条目时按归属过滤
 report.iter_entries() -> Iterable[tuple[ToolResultReport, LogEntry]]
+report.severity_totals -> dict[str, int]                # 跨类别等级合计 + total；只读派生，不入 JSON
 
 report_to_issues(obj, *, max_entries=None, min_level=None) -> list[dict]
 ```
@@ -217,6 +219,8 @@ report_to_issues(obj, *, max_entries=None, min_level=None) -> list[dict]
 - 视图只读、不复制条目；返回的列表是新列表，追加/筛选不会改坏报告内部状态。
 - `report_to_issues` 只接受 `ParsedPipelineReport` / `ToolResultReport` / `ToolResult` / `ParsedLog` / `LogEntry` 或其列表；传入 dict / 字符串 / None 等其它类型抛 `TypeError`。处理顺序：先按 `min_level` 过滤 → 再按严重度/文件/行号排序 → 最后按 `max_entries` 截断。issue 视图固定 `level/file/line/text/rule_id`，正文单行归一，`rule_id` 为空省略该键。序列化器不重跑 hints 兜底，`rule_id` 应在报告构造阶段预填。
 - 元数据派生访问器：`report.is_available` / `report.is_complete` 直通 `pipeline`；`pipeline.parse_failure_steps()` / `pipeline.parse_failures_text()`；`ParseFailure.short_text()`。
+- `severity_totals` 跨类别统计全部等级条目数与 `total`，由条目实时派生；它是只读属性而非 dataclass 字段，`report_to_dict` / 写盘 JSON 不输出；按类别分桶的 `severity_counts` 契约不变。
+- `parsed_logs(entries=...)` 传子集时按条目所属工具归属过滤还原，不属于本报告的条目被跳过；`entries=None` 为全量现状。
 - `ParsedPipelineReport` 是纯数据快照：同一报告可多次渲染、写盘或导出，不会反向触发 pipeline 重跑；进程内 memo 只缓存未改动日志的解析结果，不缓存报告本身。
 
 ## 6. 展示层复用
@@ -298,13 +302,13 @@ for tool in report.tool_results:
 ProjectStateStore(auxdir, jobname=None, *, filename=".pytexlogs-state.json", lock_timeout=...)
 ```
 
-命名空间隔离 + 原子写 + 可选文件锁；`load()` 返回完整字典，`get_namespace(name)` / `update_namespace(name, **kwargs)` / `update_section(namespace, section, **kwargs)` / `replace_namespace` / `remove_namespace` 返回 `bool`（写成功与否）。
+命名空间隔离 + 原子写 + 可选文件锁；`load()` 返回完整字典；只读入口 `get_namespace(name)` / `get_section(namespace, section)` 返回字典（缺失或类型异常为空字典）；写入入口 `update_namespace(name, **kwargs)` / `update_section(namespace, section, **kwargs)` / `replace_namespace` / `remove_namespace` 返回 `bool`（写成功与否）。`get_section` 是与 `update_section` 对称的只读直读入口，省掉两段链。
 
 ```python
 from pytexlogs import ProjectStateStore
 
 store = ProjectStateStore("Auxiliary", jobname="main")
-build = store.get_namespace("mybuild").get("build", {})
+build = store.get_section("mybuild", "build")
 store.update_section("mybuild", "build", fingerprint="abc123")
 ```
 
