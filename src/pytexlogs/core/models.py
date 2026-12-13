@@ -639,13 +639,26 @@ class ParsedPipelineReport:
         """按工具分组的结果列表（返回副本，调用方改动不影响报告内部状态）。"""
         return list(self.tool_results)
 
-    def parsed_logs(self) -> list[ParsedLog]:
+    def parsed_logs(self, entries: Sequence[LogEntry] | None = None) -> list[ParsedLog]:
         """按工具分组还原成 :class:`ParsedLog` 列表，省掉消费方手工分组再桥接。
 
         每个 :class:`ToolResultReport` 经 :meth:`ToolResultReport.to_parsed_log`
         转换；顺序保持 ``tool_results`` 原始顺序，条目本身不复制。
+
+        传入 ``entries`` 子集时，按条目所属工具归属过滤，只把子集条目还原；
+        不属于本报告的条目被跳过，条目不跨工具串组。归属按条目身份（``id``
+        映射）匹配，不依赖条目可哈希。``None`` 保持全量现状。
         """
-        return [tool.to_parsed_log() for tool in self.tool_results]
+        if entries is None:
+            return [tool.to_parsed_log() for tool in self.tool_results]
+        owner: dict[int, ToolResultReport] = {id(entry): tool for tool, entry in self.iter_entries()}
+        grouped: dict[int, list[LogEntry]] = {}
+        for entry in entries:
+            tool = owner.get(id(entry))
+            if tool is None:
+                continue
+            grouped.setdefault(id(tool), []).append(entry)
+        return [tool.to_parsed_log(entries=grouped[id(tool)]) for tool in self.tool_results if id(tool) in grouped]
 
     def iter_entries(self) -> Iterable[tuple[ToolResultReport, LogEntry]]:
         """扁平遍历全部工具条目，携带所属工具上下文。
@@ -657,14 +670,38 @@ class ParsedPipelineReport:
             for entry in tool.entries:
                 yield tool, entry
 
+    def iter_sorted_entries(self) -> Iterable[tuple[ToolResultReport, LogEntry]]:
+        """扁平遍历全部条目，按统一排序键（严重度 → 文件 → 行号）排序并保留所属工具。
+
+        与 :meth:`iter_entries` 一样返回 ``(tool, entry)`` 上下文；与扁平的
+        :meth:`sorted_entries` 共用同一套排序键，避免消费方再排一次。
+        """
+        rows = list(self.iter_entries())
+        rows.sort(key=lambda row: _entry_sort_key(row[1]))
+        yield from rows
+
     def sorted_entries(self) -> list[LogEntry]:
         """跨工具汇总后按统一排序键（严重度 → 文件 → 行号）排序的条目副本。"""
-        return sorted((entry for _tool, entry in self.iter_entries()), key=_entry_sort_key)
+        return [entry for _tool, entry in self.iter_sorted_entries()]
 
     def entries_by_level(self, level: ReportLevelLike) -> list[LogEntry]:
         """跨工具按等级筛选条目。"""
         wanted = level_from_value(level)
         return [entry for _tool, entry in self.iter_entries() if entry.level == wanted]
+
+    @property
+    def severity_totals(self) -> dict[str, int]:
+        """跨类别合计各等级条目数；只读派生属性，不写入 JSON 序列化。
+
+        键覆盖全部 :class:`LogLevel` 的 ``value`` 外加 ``total``；数值由条目
+        实时统计，与按工具类别分桶的 :attr:`severity_counts` 口径互补，消费方
+        不必再二次分桶。该属性不是 dataclass 字段，``report_to_dict`` 不会输出。
+        """
+        totals: dict[str, int] = {**{level.value: 0 for level in LogLevel}, "total": 0}
+        for _tool, entry in self.iter_entries():
+            totals[entry.level.value] += 1
+            totals["total"] += 1
+        return totals
 
 
 # --- 机器可读「问题（issue）」序列化视图 ---

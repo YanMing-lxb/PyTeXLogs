@@ -63,7 +63,7 @@ class ProjectStateStore:
     典型用法（调用方写自己的命名空间，库只拥有 ``pytexlogs`` 段）::
 
         store = ProjectStateStore(auxdir, jobname="main")
-        section = store.get_namespace("caller").get("build", {})
+        section = store.get_section("caller", "build")
         store.update_section("caller", "build", fingerprint="...")
 
     ``jobname`` 目前只用于日志与将来的多主文件场景；状态文件本身按
@@ -130,6 +130,17 @@ class ProjectStateStore:
         namespace = self.load().get(name)
         if isinstance(namespace, dict):
             return namespace
+        return {}
+
+    def get_section(self, namespace: str, section: str) -> dict[str, Any]:
+        """读取 ``<namespace>.<section>`` 段；不存在或类型异常时返回空字典。
+
+        与 :meth:`update_section` 对称的只读直读入口，省掉
+        ``get_namespace(...).get(..., {})`` 两段链；只读不改写。
+        """
+        target = self.get_namespace(namespace).get(section)
+        if isinstance(target, dict):
+            return target
         return {}
 
     def get_refs(self) -> dict[str, Any]:
