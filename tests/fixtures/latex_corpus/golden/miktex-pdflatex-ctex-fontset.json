@@ -1,0 +1,38 @@
+{
+  "case_id": "miktex-pdflatex-ctex-fontset",
+  "entries": [
+    {
+      "context": null,
+      "file": "C:/Applications/Scoop/apps/miktex/current/texmfs/install/tex/latex/ctex/ctex.sty",
+      "level": "warning",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Package ctex Warning: UTF8 will be used as the default encoding."
+    },
+    {
+      "context": null,
+      "file": "C:/Applications/Scoop/apps/miktex/current/texmfs/install/tex/latex/ctex/fontset/ctex-fontset-adobe.def",
+      "level": "error",
+      "line": 89,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Critical Package ctex Error: CTeX fontset `adobe' is unavailable in current\n(ctex)                         mode."
+    }
+  ],
+  "schema_version": 1,
+  "stats": {
+    "build_outcome": "ok",
+    "errors_count": 1,
+    "overfull_boxes": 0,
+    "pages_output": 1,
+    "undefined_cites": 0,
+    "undefined_refs": 0,
+    "underfull_boxes": 0,
+    "warnings_count": 1
+  }
+}

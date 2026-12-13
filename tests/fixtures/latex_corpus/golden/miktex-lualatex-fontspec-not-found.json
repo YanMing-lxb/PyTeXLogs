@@ -1,0 +1,71 @@
+{
+  "case_id": "miktex-lualatex-fontspec-not-found",
+  "entries": [
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 4,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Package fontspec Error:\n(fontspec)                The font \"NoSuchFontFamilyXYZ\" cannot be found;"
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 4,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Package fontspec Error:\n(fontspec)                The font \"NoSuchFontFamilyXYZ\" cannot be found;"
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 4,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Package fontspec Error:\n(fontspec)                The font \"NoSuchFontFamilyXYZ\" cannot be found;"
+    },
+    {
+      "context": "<to be read again> ",
+      "file": "main.tex",
+      "level": "error",
+      "line": 4,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Font \\TU/NoSuchFontFamilyXYZ(0)/m/n/10=name:NoSuchFontFamilyXYZ:mode=node;lang\nuage=dflt;+tlig; at 10pt not loadable: metric data not found or bad.\n<to be read again>"
+    },
+    {
+      "context": null,
+      "file": "C:/Applications/Scoop/apps/miktex/current/texmfs/install/tex/latex/l3kernel/l3backend-luatex.def",
+      "level": "warning",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": "missing_glyph",
+      "text": "Missing character: There is no H (U+0048) in font nullfont! (17 occurrences, 5 distinct glyphs: H, e, l, o, 1)"
+    }
+  ],
+  "schema_version": 1,
+  "stats": {
+    "build_outcome": "ok",
+    "errors_count": 4,
+    "overfull_boxes": 0,
+    "pages_output": 1,
+    "undefined_cites": 0,
+    "undefined_refs": 0,
+    "underfull_boxes": 0,
+    "warnings_count": 1
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "case_id": "texlive-pdflatex-no-output",
+  "entries": [],
+  "schema_version": 1,
+  "stats": {
+    "build_outcome": "no_output",
+    "errors_count": 0,
+    "overfull_boxes": 0,
+    "pages_output": 0,
+    "undefined_cites": 0,
+    "undefined_refs": 0,
+    "underfull_boxes": 0,
+    "warnings_count": 0
+  }
+}

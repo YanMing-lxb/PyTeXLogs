@@ -1,0 +1,38 @@
+{
+  "case_id": "texlive-pdflatex-nonstopmode",
+  "entries": [
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 3,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Undefined control sequence."
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 5,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Undefined control sequence."
+    }
+  ],
+  "schema_version": 1,
+  "stats": {
+    "build_outcome": "ok",
+    "errors_count": 2,
+    "overfull_boxes": 0,
+    "pages_output": 1,
+    "undefined_cites": 0,
+    "undefined_refs": 0,
+    "underfull_boxes": 0,
+    "warnings_count": 0
+  }
+}

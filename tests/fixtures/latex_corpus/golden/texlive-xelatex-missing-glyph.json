@@ -1,0 +1,27 @@
+{
+  "case_id": "texlive-xelatex-missing-glyph",
+  "entries": [
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "warning",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": "missing_glyph",
+      "text": "Missing character: There is no 中 (U+4E2D) in font Latin Modern Roman 10 Regular/OT:script=latn;language=dflt;mapping=tex-text;! (6 occurrences, 6 distinct glyphs: 中, 文, 测, 试, 内, 容)"
+    }
+  ],
+  "schema_version": 1,
+  "stats": {
+    "build_outcome": "ok",
+    "errors_count": 0,
+    "overfull_boxes": 0,
+    "pages_output": 1,
+    "undefined_cites": 0,
+    "undefined_refs": 0,
+    "underfull_boxes": 0,
+    "warnings_count": 1
+  }
+}

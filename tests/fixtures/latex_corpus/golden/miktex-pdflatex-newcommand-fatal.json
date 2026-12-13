@@ -1,0 +1,137 @@
+{
+  "case_id": "miktex-pdflatex-newcommand-fatal",
+  "entries": [
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "LaTeX Error: Missing \\begin{document}."
+    },
+    {
+      "context": "<to be read again> ",
+      "file": "main.tex",
+      "level": "error",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Missing number, treated as zero.\n<to be read again> \n                   c"
+    },
+    {
+      "context": "<to be read again> ",
+      "file": "main.tex",
+      "level": "error",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Missing = inserted for \\ifnum.\n<to be read again> \n                   c"
+    },
+    {
+      "context": "<to be read again> ",
+      "file": "main.tex",
+      "level": "error",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Missing number, treated as zero.\n<to be read again> \n                   c"
+    },
+    {
+      "context": "<to be read again> ",
+      "file": "main.tex",
+      "level": "error",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Missing number, treated as zero.\n<to be read again> \n                   \\l@ngrel@x"
+    },
+    {
+      "context": "<to be read again> ",
+      "file": "main.tex",
+      "level": "error",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Illegal unit of measure (pt inserted).\n<to be read again> \n                   \\l@ngrel@x"
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 3,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Missing control sequence inserted.\n<inserted text>"
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 3,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "You already have nine parameters.\n\\reserved@a ... \\def \\expandafter d\\reserved@b #10"
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 3,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Argument of \\begin has an extra }.\n<inserted text>"
+    },
+    {
+      "context": "<to be read again> ",
+      "file": "main.tex",
+      "level": "error",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Paragraph ended before \\begin was complete.\n<to be read again> \n                   \\par"
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "LaTeX Error: Missing \\begin{document}."
+    }
+  ],
+  "schema_version": 1,
+  "stats": {
+    "build_outcome": "fatal",
+    "errors_count": 11,
+    "overfull_boxes": 0,
+    "pages_output": 0,
+    "undefined_cites": 0,
+    "undefined_refs": 0,
+    "underfull_boxes": 0,
+    "warnings_count": 0
+  }
+}

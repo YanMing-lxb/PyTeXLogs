@@ -11,6 +11,17 @@
 - 🧪 新增 CR-only 回归：`parse_log_text`、`parse_file` 与 Glossaries 文件读取三条
   路径都断言行边界与 `raw_text`。
 
+### 🧪 测试
+
+- 📸 **真实 LaTeX 语料矩阵**：新增 6 个 TeX Live 2022/dev/Debian + Linux 真实日志
+  （pdflatex normal / `-file-line-error` / `-interaction=nonstopmode` / no-output /
+  fatal，xelatex 缺字形），并与既有 MiKTeX 样本合并为 11 个 manifest case。
+- 🧭 **manifest + golden 快照**：`tests/fixtures/latex_corpus/manifest.json` 记录
+  引擎、发行版、平台、编译命令、脱敏说明与 SHA256；golden 只锁 error/warning
+  条目，避免 info 文案漂移。
+- 🛠️ **维护脚本**：新增 `tools/latex_corpus_manifest.py`，支持 `--update-sha`、
+  `--update-golden`、`--check`、`--matrix`。
+
 ## v0.6.7 - 2026-12-13
 
 > 💥 **破坏性变更版本**：报告 schema 升至 **4**、模型收敛为单一 `LogEntry`，删除

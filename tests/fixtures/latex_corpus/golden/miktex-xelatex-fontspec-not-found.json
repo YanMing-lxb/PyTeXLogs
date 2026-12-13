@@ -1,0 +1,71 @@
+{
+  "case_id": "miktex-xelatex-fontspec-not-found",
+  "entries": [
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 4,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Package fontspec Error:\n(fontspec)                The font \"NoSuchFontFamilyXYZ\" cannot be found;"
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 4,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Package fontspec Error:\n(fontspec)                The font \"NoSuchFontFamilyXYZ\" cannot be found;"
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 4,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Package fontspec Error:\n(fontspec)                The font \"NoSuchFontFamilyXYZ\" cannot be found;"
+    },
+    {
+      "context": "<to be read again> ",
+      "file": "main.tex",
+      "level": "error",
+      "line": 4,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Font TU/NoSuchFontFamilyXYZ(0)/m/n/10=NoSuchFontFamilyXYZ at 10.0pt not loada\nble: Metric (TFM) file or installed font not found.\n<to be read again>"
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "warning",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": "missing_glyph",
+      "text": "Missing character: There is no H in font nullfont! (6 occurrences, 5 distinct glyphs: H, e, l, o, 1)"
+    }
+  ],
+  "schema_version": 1,
+  "stats": {
+    "build_outcome": "ok",
+    "errors_count": 4,
+    "overfull_boxes": 0,
+    "pages_output": 1,
+    "undefined_cites": 0,
+    "undefined_refs": 0,
+    "underfull_boxes": 0,
+    "warnings_count": 1
+  }
+}

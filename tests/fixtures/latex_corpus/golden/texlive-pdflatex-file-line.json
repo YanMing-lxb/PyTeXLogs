@@ -1,0 +1,60 @@
+{
+  "case_id": "texlive-pdflatex-file-line",
+  "entries": [
+    {
+      "context": null,
+      "file": "./main.tex",
+      "level": "error",
+      "line": 4,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Undefined control sequence."
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "warning",
+      "line": 5,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": "undefined_reference",
+      "text": "Undefined reference `sec:missing`"
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "warning",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "LaTeX Warning: There were undefined references."
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "warning",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": "rerun_crossrefs",
+      "text": "LaTeX Warning: Label(s) may have changed. Rerun to get cross-references right."
+    }
+  ],
+  "schema_version": 1,
+  "stats": {
+    "build_outcome": "ok",
+    "errors_count": 1,
+    "overfull_boxes": 0,
+    "pages_output": 1,
+    "undefined_cites": 0,
+    "undefined_refs": 1,
+    "underfull_boxes": 0,
+    "warnings_count": 3
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "case_id": "texlive-pdflatex-normal",
+  "entries": [
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "warning",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": "undefined_citation",
+      "text": "Undefined citation `missing-key`"
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "warning",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "LaTeX Warning: There were undefined references."
+    }
+  ],
+  "schema_version": 1,
+  "stats": {
+    "build_outcome": "ok",
+    "errors_count": 0,
+    "overfull_boxes": 0,
+    "pages_output": 1,
+    "undefined_cites": 1,
+    "undefined_refs": 0,
+    "underfull_boxes": 0,
+    "warnings_count": 2
+  }
+}

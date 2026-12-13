@@ -1,0 +1,49 @@
+{
+  "case_id": "texlive-pdflatex-fatal",
+  "entries": [
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "LaTeX Error: File `missing-file.tex' not found."
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 3,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "Emergency stop.\n<read *>"
+    },
+    {
+      "context": null,
+      "file": "main.tex",
+      "level": "error",
+      "line": 1,
+      "line_end": null,
+      "metrics": null,
+      "page": null,
+      "rule_id": null,
+      "text": "==> Fatal error occurred, no output PDF file produced!"
+    }
+  ],
+  "schema_version": 1,
+  "stats": {
+    "build_outcome": "fatal",
+    "errors_count": 3,
+    "overfull_boxes": 0,
+    "pages_output": 0,
+    "undefined_cites": 0,
+    "undefined_refs": 0,
+    "underfull_boxes": 0,
+    "warnings_count": 0
+  }
+}

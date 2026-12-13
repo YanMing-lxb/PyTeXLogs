@@ -1,0 +1,552 @@
+{
+  "cases": [
+    {
+      "compile_command": "pdflatex -interaction=nonstopmode main.tex (run twice)",
+      "distribution": "TeX Live",
+      "engine": "pdflatex",
+      "expect": {
+        "forbidden_hints": [
+          "undefined_reference"
+        ],
+        "required_entries": [
+          {
+            "count": 1,
+            "file": "main.tex",
+            "level": "warning",
+            "line": 1,
+            "rule_id": "undefined_citation",
+            "text_contains": "missing-key"
+          }
+        ],
+        "stats": {
+          "build_outcome": "ok",
+          "errors_count": 0,
+          "overfull_boxes": 0,
+          "pages_output": 1,
+          "undefined_cites": 1,
+          "undefined_refs": 0,
+          "underfull_boxes": 0,
+          "warnings_count": 2
+        }
+      },
+      "features": [
+        "normal",
+        "nested-file",
+        "undefined-citation"
+      ],
+      "id": "texlive-pdflatex-normal",
+      "log_integrity": "complete",
+      "path": "texlive/texlive_pdflatex_normal.log",
+      "platform": "Linux",
+      "redaction": "none; only /tmp build path",
+      "sha256": "b8cc634b2a1a337933191e13c88a9b6f25d0580baf4ea08dfd6b7e5200047acb",
+      "source": "minimal article with amsmath, nested section file, unresolved citation",
+      "version": "2022/dev/Debian"
+    },
+    {
+      "compile_command": "pdflatex -file-line-error -interaction=nonstopmode main.tex",
+      "distribution": "TeX Live",
+      "engine": "pdflatex",
+      "expect": {
+        "forbidden_hints": [
+          "undefined_citation"
+        ],
+        "required_entries": [
+          {
+            "count": 1,
+            "file": "./main.tex",
+            "level": "error",
+            "line": 4,
+            "text_contains": "Undefined control sequence."
+          },
+          {
+            "count": 1,
+            "file": "main.tex",
+            "level": "warning",
+            "line": 5,
+            "rule_id": "undefined_reference",
+            "text_contains": "sec:missing"
+          },
+          {
+            "count": 1,
+            "level": "warning",
+            "rule_id": "rerun_crossrefs"
+          }
+        ],
+        "stats": {
+          "build_outcome": "ok",
+          "errors_count": 1,
+          "overfull_boxes": 0,
+          "pages_output": 1,
+          "undefined_cites": 0,
+          "undefined_refs": 1,
+          "underfull_boxes": 0,
+          "warnings_count": 3
+        }
+      },
+      "features": [
+        "file-line-error",
+        "undefined-control",
+        "undefined-reference"
+      ],
+      "id": "texlive-pdflatex-file-line",
+      "log_integrity": "complete",
+      "path": "texlive/texlive_pdflatex_file_line_error.log",
+      "platform": "Linux",
+      "redaction": "none; only /tmp build path",
+      "sha256": "2ac4c0d19c297d36d2566538fd29e0d6a6ffeb0570d6aedfc70703972fa4acab",
+      "source": "article with undefined control sequence, compiled with -file-line-error",
+      "version": "2022/dev/Debian"
+    },
+    {
+      "compile_command": "pdflatex -interaction=nonstopmode main.tex",
+      "distribution": "TeX Live",
+      "engine": "pdflatex",
+      "expect": {
+        "required_entries": [
+          {
+            "count": 1,
+            "file": "main.tex",
+            "level": "error",
+            "line": 3,
+            "text_contains": "Undefined control sequence."
+          },
+          {
+            "count": 1,
+            "file": "main.tex",
+            "level": "error",
+            "line": 5,
+            "text_contains": "Undefined control sequence."
+          }
+        ],
+        "stats": {
+          "build_outcome": "ok",
+          "errors_count": 2,
+          "overfull_boxes": 0,
+          "pages_output": 1,
+          "undefined_cites": 0,
+          "undefined_refs": 0,
+          "underfull_boxes": 0,
+          "warnings_count": 0
+        }
+      },
+      "features": [
+        "nonstopmode",
+        "multiple-errors"
+      ],
+      "id": "texlive-pdflatex-nonstopmode",
+      "log_integrity": "complete",
+      "path": "texlive/texlive_pdflatex_nonstopmode.log",
+      "platform": "Linux",
+      "redaction": "none; only /tmp build path",
+      "sha256": "9e84d2c7a2e35606a883b67eab17f428a5454bf205e3691ce5baaa5c3c9d1480",
+      "source": "article with two undefined control sequences, compiled in nonstop mode",
+      "version": "2022/dev/Debian"
+    },
+    {
+      "compile_command": "pdflatex -interaction=nonstopmode main.tex",
+      "distribution": "TeX Live",
+      "engine": "pdflatex",
+      "expect": {
+        "outcome_detail_contains": "No pages of output.",
+        "stats": {
+          "build_outcome": "no_output",
+          "errors_count": 0,
+          "overfull_boxes": 0,
+          "pages_output": 0,
+          "undefined_cites": 0,
+          "undefined_refs": 0,
+          "underfull_boxes": 0,
+          "warnings_count": 0
+        }
+      },
+      "features": [
+        "no-output"
+      ],
+      "id": "texlive-pdflatex-no-output",
+      "log_integrity": "complete",
+      "path": "texlive/texlive_pdflatex_no_output.log",
+      "platform": "Linux",
+      "redaction": "none; only /tmp build path",
+      "sha256": "cf3110f972dead1fc1bcf6759120238dccdc5efc2323ed196b908d56420e660f",
+      "source": "empty article document",
+      "version": "2022/dev/Debian"
+    },
+    {
+      "compile_command": "pdflatex -interaction=nonstopmode main.tex",
+      "distribution": "TeX Live",
+      "engine": "pdflatex",
+      "expect": {
+        "outcome_detail_contains": "Fatal error occurred",
+        "required_entries": [
+          {
+            "count": 1,
+            "file": "main.tex",
+            "level": "error",
+            "line": 1,
+            "text_contains": "File `missing-file.tex' not found."
+          },
+          {
+            "count": 1,
+            "level": "error",
+            "text_contains": "Emergency stop."
+          }
+        ],
+        "stats": {
+          "build_outcome": "fatal",
+          "errors_count": 3,
+          "overfull_boxes": 0,
+          "pages_output": 0,
+          "undefined_cites": 0,
+          "undefined_refs": 0,
+          "underfull_boxes": 0,
+          "warnings_count": 0
+        }
+      },
+      "features": [
+        "fatal",
+        "missing-input",
+        "emergency-stop"
+      ],
+      "id": "texlive-pdflatex-fatal",
+      "log_integrity": "complete",
+      "path": "texlive/texlive_pdflatex_fatal.log",
+      "platform": "Linux",
+      "redaction": "none; only /tmp build path",
+      "sha256": "d6faf289c7f42ba5f820accc9574c1f7a23f026935c5972c1cc6e34474712dde",
+      "source": "article input of a missing file, emergency stop",
+      "version": "2022/dev/Debian"
+    },
+    {
+      "compile_command": "xelatex -interaction=nonstopmode -jobname=missingglyph_xe main.tex",
+      "distribution": "TeX Live",
+      "engine": "xelatex",
+      "expect": {
+        "required_entries": [
+          {
+            "count": 1,
+            "file": "main.tex",
+            "level": "warning",
+            "rule_id": "missing_glyph",
+            "text_contains": "U+4E2D"
+          },
+          {
+            "count": 1,
+            "level": "warning",
+            "rule_id": "missing_glyph",
+            "text_contains": "Latin Modern Roman"
+          }
+        ],
+        "stats": {
+          "build_outcome": "ok",
+          "errors_count": 0,
+          "overfull_boxes": 0,
+          "pages_output": 1,
+          "undefined_cites": 0,
+          "undefined_refs": 0,
+          "underfull_boxes": 0,
+          "warnings_count": 1
+        }
+      },
+      "features": [
+        "missing-glyph",
+        "codepoint",
+        "fontspec",
+        "cjk"
+      ],
+      "id": "texlive-xelatex-missing-glyph",
+      "log_integrity": "complete",
+      "path": "texlive/texlive_xelatex_missing_glyph.log",
+      "platform": "Linux",
+      "redaction": "none; only /tmp build path",
+      "sha256": "d8e7a1c5448fdec4048402b850975254cfa1373b22f160e16d7f53b841f1800a",
+      "source": "article with Latin Modern Roman and six CJK characters",
+      "version": "2022/dev/Debian"
+    },
+    {
+      "compile_command": "xelatex main.tex (exact flags not recorded in the original fixture)",
+      "distribution": "MiKTeX",
+      "engine": "xelatex",
+      "expect": {
+        "required_entries": [
+          {
+            "count": 3,
+            "level": "error",
+            "text_contains": "Package fontspec Error:"
+          },
+          {
+            "count": 1,
+            "level": "error",
+            "text_contains": "not loada"
+          },
+          {
+            "count": 1,
+            "level": "warning",
+            "rule_id": "missing_glyph",
+            "text_contains": "nullfont"
+          }
+        ],
+        "required_hints": [
+          {
+            "count": 3,
+            "rule_id": "fontspec_font_not_found",
+            "text_contains": "Package fontspec Error:"
+          },
+          {
+            "count": 1,
+            "rule_id": "font_not_loadable",
+            "text_contains": "not loada",
+            "text_contains_in_hint": "NoSuchFontFamilyXYZ"
+          }
+        ],
+        "stats": {
+          "build_outcome": "ok",
+          "errors_count": 4,
+          "overfull_boxes": 0,
+          "pages_output": 1,
+          "undefined_cites": 0,
+          "undefined_refs": 0,
+          "underfull_boxes": 0,
+          "warnings_count": 1
+        }
+      },
+      "features": [
+        "fontspec",
+        "font-not-found",
+        "nullfont",
+        "missing-glyph"
+      ],
+      "id": "miktex-xelatex-fontspec-not-found",
+      "log_integrity": "complete",
+      "path": "../real_miktex/xelatex_fontspec_not_found.log",
+      "platform": "Windows",
+      "redaction": "none; MiKTeX installation path retained",
+      "sha256": "8f302486dff2f77cb08f39e4cc623b5ec83352cf214b722e03937211600526af",
+      "source": "existing real MiKTeX fixture; XeLaTeX fontspec font-not-found chain",
+      "version": "26.5"
+    },
+    {
+      "compile_command": "lualatex main.tex (exact flags not recorded in the original fixture)",
+      "distribution": "MiKTeX",
+      "engine": "lualatex",
+      "expect": {
+        "required_entries": [
+          {
+            "count": 3,
+            "level": "error",
+            "text_contains": "Package fontspec Error:"
+          },
+          {
+            "count": 1,
+            "level": "error",
+            "text_contains": "not loadable"
+          },
+          {
+            "count": 1,
+            "level": "warning",
+            "rule_id": "missing_glyph"
+          }
+        ],
+        "required_hints": [
+          {
+            "count": 3,
+            "rule_id": "fontspec_font_not_found",
+            "text_contains": "Package fontspec Error:"
+          },
+          {
+            "count": 1,
+            "rule_id": "font_not_loadable",
+            "text_contains": "not loadable",
+            "text_contains_in_hint": "NoSuchFontFamilyXYZ"
+          }
+        ],
+        "stats": {
+          "build_outcome": "ok",
+          "errors_count": 4,
+          "overfull_boxes": 0,
+          "pages_output": 1,
+          "undefined_cites": 0,
+          "undefined_refs": 0,
+          "underfull_boxes": 0,
+          "warnings_count": 1
+        }
+      },
+      "features": [
+        "fontspec",
+        "font-not-found",
+        "nullfont",
+        "missing-glyph",
+        "lua"
+      ],
+      "id": "miktex-lualatex-fontspec-not-found",
+      "log_integrity": "complete",
+      "path": "../real_miktex/lualatex_fontspec_not_found.log",
+      "platform": "Windows",
+      "redaction": "none; MiKTeX installation path retained",
+      "sha256": "e6cc199bf1347da3fea04a76719e756cea8904aa4bf5268831ab3f221831a3ec",
+      "source": "existing real MiKTeX fixture; LuaLaTeX fontspec font-not-found chain",
+      "version": "26.5"
+    },
+    {
+      "compile_command": "pdflatex main.tex (exact flags not recorded in the original fixture)",
+      "distribution": "MiKTeX",
+      "engine": "pdflatex",
+      "expect": {
+        "required_entries": [
+          {
+            "count": 1,
+            "file": "main.tex",
+            "level": "warning",
+            "line": 3,
+            "rule_id": "undefined_citation",
+            "text_contains": "key"
+          },
+          {
+            "count": 1,
+            "file": "main.tex",
+            "level": "warning",
+            "line": 4,
+            "rule_id": "undefined_reference",
+            "text_contains": "sec:intro"
+          }
+        ],
+        "stats": {
+          "build_outcome": "ok",
+          "errors_count": 0,
+          "overfull_boxes": 0,
+          "pages_output": 1,
+          "undefined_cites": 1,
+          "undefined_refs": 1,
+          "underfull_boxes": 0,
+          "warnings_count": 3
+        }
+      },
+      "features": [
+        "undefined-citation",
+        "undefined-reference"
+      ],
+      "id": "miktex-pdflatex-undefined-cite-ref",
+      "log_integrity": "complete",
+      "path": "../real_miktex/pdflatex_undefined_cite_ref.log",
+      "platform": "Windows",
+      "redaction": "none; MiKTeX installation path retained",
+      "sha256": "33361e9311e6f4f2527f22622d22545891bedb4ea14700b9a04a6a17bb1c4966",
+      "source": "existing real MiKTeX fixture; undefined citation and reference",
+      "version": "26.5"
+    },
+    {
+      "compile_command": "pdflatex main.tex (exact flags not recorded in the original fixture)",
+      "distribution": "MiKTeX",
+      "engine": "pdflatex",
+      "expect": {
+        "forbidden_hints": [
+          "undefined_control"
+        ],
+        "required_entries": [
+          {
+            "count": 2,
+            "file": "main.tex",
+            "level": "error",
+            "text_contains": "Missing \\begin{document}"
+          }
+        ],
+        "stats": {
+          "build_outcome": "fatal",
+          "errors_count": 11,
+          "overfull_boxes": 0,
+          "pages_output": 0,
+          "undefined_cites": 0,
+          "undefined_refs": 0,
+          "underfull_boxes": 0,
+          "warnings_count": 0
+        }
+      },
+      "features": [
+        "fatal",
+        "missing-begin-document",
+        "error-chain"
+      ],
+      "id": "miktex-pdflatex-newcommand-fatal",
+      "log_integrity": "complete",
+      "path": "../real_miktex/pdflatex_newcommand_dice.log",
+      "platform": "Windows",
+      "redaction": "none; MiKTeX installation path retained",
+      "sha256": "566f0d8058558198033c9a9a9cd1ed8fc86563eb1afc57912bd0db47a5065d6f",
+      "source": "existing real MiKTeX fixture; first error is Missing \\begin{document}",
+      "version": "26.5"
+    },
+    {
+      "compile_command": "pdflatex main.tex (exact flags not recorded in the original fixture)",
+      "distribution": "MiKTeX",
+      "engine": "pdflatex",
+      "expect": {
+        "required_entries": [
+          {
+            "count": 1,
+            "level": "error",
+            "text_contains": "fontset"
+          }
+        ],
+        "required_hints": [
+          {
+            "count": 1,
+            "rule_id": "fontset_unavailable",
+            "text_contains": "fontset"
+          }
+        ],
+        "stats": {
+          "build_outcome": "ok",
+          "errors_count": 1,
+          "overfull_boxes": 0,
+          "pages_output": 1,
+          "undefined_cites": 0,
+          "undefined_refs": 0,
+          "underfull_boxes": 0,
+          "warnings_count": 1
+        }
+      },
+      "features": [
+        "ctex",
+        "fontset-unavailable",
+        "package-error"
+      ],
+      "id": "miktex-pdflatex-ctex-fontset",
+      "log_integrity": "complete",
+      "path": "../real_miktex/pdflatex_ctex_adobe_fontset.log",
+      "platform": "Windows",
+      "redaction": "none; MiKTeX installation path retained",
+      "sha256": "4cc89a762f4c84526dd41e2cab6d627299ab86acead2471f71103b5689b6fc28",
+      "source": "existing real MiKTeX fixture; ctex adobe fontset unavailable",
+      "version": "26.5"
+    }
+  ],
+  "coverage": {
+    "distributions": [
+      "TeX Live",
+      "MiKTeX"
+    ],
+    "engines": [
+      "pdflatex",
+      "xelatex",
+      "lualatex"
+    ],
+    "gaps": [
+      "No clean TeX Live LuaLaTeX log: the available TeX Live 2022 installation lacks luaotfload-main, so LuaLaTeX output contains an environment error. LuaLaTeX is covered by MiKTeX fixtures.",
+      "No MacTeX/macOS fixture is committed yet; MacTeX remains a P5 CI/local-collection task."
+    ],
+    "outcomes": [
+      "ok",
+      "fatal",
+      "no_output"
+    ],
+    "platforms": [
+      "Linux",
+      "Windows"
+    ]
+  },
+  "description": "Real compiler output from TeX Live and MiKTeX, used as an independent parser oracle. Synthetic fixtures are intentionally not listed here.",
+  "name": "PyTeXLogs real LaTeX log corpus",
+  "root_file": "main.tex",
+  "schema_version": 1,
+  "updated": "2026-12-14"
+}

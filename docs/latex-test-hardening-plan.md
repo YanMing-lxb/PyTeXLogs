@@ -6,9 +6,9 @@
 
 **现有测试数量不算少，但还不能证明“所有可能发生的情况”都被覆盖。**
 
-- LaTeX 专用测试文件 7 个、约 **45 个 test 函数**；如果把间接调用 LaTeX 解析器的 API、CLI、pipeline、hints 测试算进来，约 **143 个 test 函数**。
-- 全量测试为 `1436 passed, 7 skipped`，行覆盖看似很高，但 `latex.py` 的分支覆盖只有 **89.37%**，仍有 **27 个 partial branch**。
-- 真实 `.log` 夹具共 12 个：10 个来自 MiKTeX 26.5 + Windows；1 个 `latex_real` 是 “MiKTeX 25.4 头部 + POSIX `/usr` 路径”的混合样本；1 个 `sample.log` 是 460 B 的 TeX Live 2024 最小样本。**没有成体系的 TeX Live 全量日志、没有 MacTeX 日志、没有真实 Linux/macOS 构建日志。**
+- LaTeX 专用测试文件 8 个、**47 个 test 函数**；如果把间接调用 LaTeX 解析器的 API、CLI、pipeline、hints 测试算进来，**145 个 test 函数**。
+- 全量测试为 `1448 passed, 7 skipped`，行覆盖看似很高，但 `latex.py` 的分支覆盖只有 **89.37%**，仍有 **27 个 partial branch**。
+- 真实 `.log` 夹具共 18 个：10 个来自 MiKTeX 26.5 + Windows；6 个来自 TeX Live 2022/dev/Debian + Linux（P1 新增，含 pdflatex normal/file-line/nonstop/no-output/fatal 与 xelatex missing-glyph）；1 个 `latex_real` 是 “MiKTeX 25.4 头部 + POSIX `/usr` 路径”的混合样本；1 个 `sample.log` 是 460 B 的 TeX Live 2024 最小样本。**仍没有 MacTeX 日志，也没有真实 macOS 构建日志。**
 - 现有用例大多是“单行正则 + 单点断言”，能锁住历史修复，但不能系统覆盖引擎 × 发行版 × 交互模式 × 结构异常的组合。
 - 本轮还发现一个真实缺陷：`LatexLogParser._normalize_log_text()` 使用 `.replace("\r", "")`，**CR-only 日志会被合并成一行**（例如两个 warning 变成一条）。这不是测试不足，而是归一化逻辑错误，应作为 P0 修复项。
 
@@ -23,12 +23,12 @@
 
 | 指标 | 当前值 | 说明 |
 | --- | ---: | --- |
-| 全量测试 | 1436 passed, 7 skipped | 最近一次全量 |
-| LaTeX 专用 test 函数 | 45 | `test_latex_*`、`test_round10_latex.py` 等 |
-| 触达 LaTeX 的 test 函数 | 143 | 含 API/CLI/pipeline/hints 间接测试 |
-| `.log` 夹具 | 12 | 其中真实 MiKTeX 10 个 |
-| 真实 TeX Live 全量日志 | 0 | `sample.log` 仅 460 B，不能作为全量证据 |
-| MacTeX / macOS 真实日志 | 0 | 无 |
+| 全量测试 | 1448 passed, 7 skipped | P1 后最近一次全量 |
+| LaTeX 专用 test 函数 | 47 | `test_latex_*`、`test_round10_latex.py`、`test_latex_corpus_matrix.py` 等 |
+| 触达 LaTeX 的 test 函数 | 145 | 含 API/CLI/pipeline/hints 间接测试 |
+| `.log` 夹具 | 18 | 真实 MiKTeX 10 个 + 真实 TeX Live 6 个 |
+| 真实 TeX Live 全量日志 | 6 | 2022/dev/Debian + Linux；P1 新增 |
+| MacTeX / macOS 真实日志 | 0 | P5 采集或 macOS runner |
 | `latex.py` 行覆盖 | 97%（571/589） | 18 行未覆盖 |
 | `latex.py` 分支覆盖 | 89.37%（227/254） | 27 个 partial branch |
 | CI | Windows 全量 + Linux smoke | 无 macOS；无 LaTeX 专属语料门禁 |
@@ -42,16 +42,16 @@
 
 ## 3. 已确认的主要缺口
 
-### 3.1 真实语料矩阵缺口（P0）
+### 3.1 真实语料矩阵缺口（P0/P1）
 
-| 维度 | 现状 | 风险 |
+| 维度 | P1 后现状 | 剩余风险 |
 | --- | --- | --- |
-| 发行版 | MiKTeX 为主；TeX Live 仅最小样本 | TeX Live 的路径、版本头、宏包输出差异未验证 |
-| 引擎 | pdfTeX / XeTeX / LuaTeX 都有样本 | 缺 `latex`/`dvips`、缺同引擎不同发行版对照 |
-| 操作系统 | 真实日志几乎全是 Windows 路径 | Linux/macOS 的 `/usr`、`/Users`、大小写、换行未验证 |
-| 交互模式 | 以正常/默认模式为主 | `-file-line-error`、`nonstopmode`、`batchmode`、`-halt-on-error` 未成矩阵 |
-| 日志完整性 | 有正常、fatal、no-output、截断的零散用例 | 没有完整日志的端到端快照 |
-| 夹具来源 | 无 manifest | 无法追溯引擎、发行版、编译参数、脱敏信息 |
+| 发行版 | MiKTeX 26.5 10 个 + TeX Live 2022/dev/Debian 6 个 | 仍无 MacTeX；TeX Live 版本偏旧 |
+| 引擎 | pdflatex / xelatex / lualatex 均有样本 | 缺 `latex`/`dvips`；TeX Live LuaLaTeX 因 `luaotfload-main` 缺失，暂不作为干净样本 |
+| 操作系统 | Windows + Linux 真实路径 | macOS 的 `/Users`、大小写、换行未验证 |
+| 交互模式 | `-file-line-error`、`nonstopmode` 已成矩阵 | `batchmode`、`-halt-on-error` 仍未覆盖 |
+| 日志完整性 | 正常、fatal、no-output、缺字形均有真实样本与 golden | 截断日志仍以合成样本为主 |
+| 夹具来源 | `latex_corpus/manifest.json` 记录引擎/发行版/平台/命令/SHA/脱敏；golden 快照已建立 | MiKTeX 旧夹具的精确编译参数未保留，manifest 已标注 |
 
 ### 3.2 结构/语义缺口（P0/P1）
 
@@ -216,7 +216,7 @@
   --json-out .latex-audit.json --markdown-out .latex-audit.md
 ```
 
-本次运行结果：143 个触达 LaTeX 的 test 函数（其中 45 个在专用测试文件）、12 个 `.log` 夹具、行覆盖 97%、分支覆盖 89%、27 个 partial branch。
+P1 后运行结果：145 个触达 LaTeX 的 test 函数（其中 47 个在专用测试文件）、18 个 `.log` 夹具、行覆盖 97%、分支覆盖 89%、27 个 partial branch。
 
 ### 7.2 `tools/latex_fuzz_smoke.py`
 
@@ -245,10 +245,21 @@ P0 修复 CR-only 后，应把 CR-only 加入生成模式，并把它纳入 pyte
 
 注意：合成语料只用于稳定覆盖语义分支，**不能替代真实日志**；manifest 会标记 `synthetic`。
 
-### 7.4 后续可选脚本
+### 7.4 真实语料维护脚本（P1 已交付）
+
+- `tools/latex_corpus_manifest.py`：维护 `tests/fixtures/latex_corpus/manifest.json` 的 SHA256、golden 快照与覆盖矩阵。
+- 常用命令：
+  ```powershell
+  .\.venv\Scripts\python.exe tools\latex_corpus_manifest.py --update-sha
+  .\.venv\Scripts\python.exe tools\latex_corpus_manifest.py --update-golden
+  .\.venv\Scripts\python.exe tools\latex_corpus_manifest.py --check
+  .\.venv\Scripts\python.exe tools\latex_corpus_manifest.py --matrix
+  ```
+- golden 只锁 error/warning 条目与稳定字段；`update-golden` 后必须人工审阅 diff。
+
+### 7.5 后续可选脚本
 
 - `tools/latex_mutation_probe.py`：仅对 `latex.py` 关键条件做 AST 变异，统计 killing test；放 nightly，不作为 PR 必需。
-- `tools/latex_corpus_manifest.py`：采集真实日志时生成 SHA256/manifest；可与 `latex_corpus_gen.py` 共用 schema。
 
 ## 8. 实施顺序与工作量
 
@@ -288,7 +299,7 @@ P0 修复 CR-only 后，应把 CR-only 加入生成模式，并把它纳入 pyte
 - 模糊脚本：`tools/latex_fuzz_smoke.py`
 - 合成语料生成器：`tools/latex_corpus_gen.py`
 
-计划阶段**未修改** `src/` 解析器与 `tests/` 现有测试；P0 执行记录见下节，真实语料与矩阵测试仍按 P1-P5 执行。
+计划阶段**未修改** `src/` 解析器与 `tests/` 现有测试；P0 与 P1 的执行记录见下两节，P2-P5 仍按计划执行。
 
 ## 11. P0 执行记录（2026-12-14）
 
@@ -296,5 +307,15 @@ P0 修复 CR-only 后，应把 CR-only 加入生成模式，并把它纳入 pyte
 - ✅ `GlossariesParser` 同一归一化缺陷一并修复，避免两个 parser 行为分叉。
 - ✅ 新增 `parse_log_text`、`parse_file` 与 Glossaries 文件读取三条 CR-only 回归。
 - ✅ `tools/latex_fuzz_smoke.py` 增加 CR-only 生成模式；5,000 条固定种子通过。
-- ⏳ P1（真实 TeX Live/MiKTeX/MacTeX 语料）尚未开始。
+- ⏳ P1（真实 TeX Live/MiKTeX/MacTeX 语料）在 P0 时尚未开始。
+
+## 12. P1 执行记录（2026-12-14）
+
+- ✅ 新增 `tests/fixtures/latex_corpus/texlive/`：6 个 TeX Live 2022/dev/Debian + Linux 真实日志，覆盖 pdflatex normal、`-file-line-error`、`-interaction=nonstopmode`、no-output、fatal，以及 xelatex 缺字形。
+- ✅ 新增 `tests/fixtures/latex_corpus/manifest.json`：11 个 case（6 TeX Live + 5 个既有 MiKTeX），记录引擎、发行版、版本、平台、来源、编译命令、完整性、特性、脱敏、SHA256 与期望统计。
+- ✅ 新增 `tests/fixtures/latex_corpus/golden/*.json`：只快照 error/warning 条目，文件路径统一为 `/` 便于跨平台比较；`info` 文案不进入 golden。
+- ✅ 新增 `tests/test_latex_corpus_matrix.py`：12 个测试（11 个参数化 case + 1 个覆盖维度守卫），断言 stats、关键条目、hint rule、SHA256 与 golden。
+- ✅ 新增 `tools/latex_corpus_manifest.py`：`--update-sha`、`--update-golden`、`--check`、`--matrix`。
+- ✅ 全量 `1448 passed, 7 skipped`；`tools/latex_corpus_manifest.py --check` 11/11 OK。
+- ⚠️ 未完成：干净 TeX Live LuaLaTeX 样本（当前 TeX Live 2022 缺 `luaotfload-main`，LuaLaTeX 只由 MiKTeX 覆盖）；MacTeX/macOS 样本；截断日志仍以合成样本为主。
 
