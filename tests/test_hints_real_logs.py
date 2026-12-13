@@ -6,7 +6,7 @@
 
 import pytest
 
-from pytexlogs.hints import hint_for_text
+from pytexlogs.core.hints import hint_for_text
 
 #: (样本日志, rule_id, kind, 关键提取值必须出现在文案/命令里)
 REAL_LOG_CASES = [

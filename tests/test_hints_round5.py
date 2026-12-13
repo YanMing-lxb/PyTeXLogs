@@ -3,7 +3,7 @@
 import pytest
 
 from pytexlogs import LogEntry, LogLevel
-from pytexlogs.hints import (
+from pytexlogs.core.hints import (
     RULE_IDS,
     detect_missing_package,
     hint_for_entry,

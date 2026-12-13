@@ -7,7 +7,7 @@ import json
 
 from pytexlogs.core.models import ParsedLog
 from pytexlogs.display import format_summary_plain, print_summary
-from pytexlogs.exporters.json_exporter import to_json
+from pytexlogs.exporters.json import to_json
 from pytexlogs.parsers.latex import LatexLogParser
 
 _LOG = """\

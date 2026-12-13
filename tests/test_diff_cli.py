@@ -7,17 +7,19 @@ import subprocess
 import sys
 from pathlib import Path
 
-from pytexlogs.core.models import ParsedPipelineReport, PipelineMeta, ReportEntry, ToolResultReport
+from _entry_helpers import make_entry
+
+from pytexlogs.core.models import LogEntry, ParsedPipelineReport, PipelineMeta, ToolResultReport
 from pytexlogs.core.report import write_report
 
 
-def _entry(level: str, line: int, text: str, rule_id: str = "", file: str = "main.tex") -> ReportEntry:
-    return ReportEntry(level=level, file=file, line=line, text=text, rule_id=rule_id)
+def _entry(level: str, line: int, text: str, rule_id: str = "", file: str = "main.tex") -> LogEntry:
+    return make_entry(level, file, line, text, rule_id=rule_id)
 
 
 def _report(
     path: Path,
-    entries: list[ReportEntry],
+    entries: list[LogEntry],
     *,
     outcome: str = "unknown",
     failed_steps: list[str] | None = None,

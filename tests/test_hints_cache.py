@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pytexlogs import hints
+from pytexlogs.core import hints
 
 
 def test_raw_hint_is_cached_for_repeated_text() -> None:

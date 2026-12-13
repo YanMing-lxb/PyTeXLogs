@@ -6,7 +6,7 @@
 """
 
 from pytexlogs import LogEntry, LogLevel
-from pytexlogs.hints import hint_for_entry, hint_for_text
+from pytexlogs.core.hints import hint_for_entry, hint_for_text
 
 
 def test_overfull_is_generic_log_hint_not_specific_rule() -> None:

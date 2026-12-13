@@ -59,3 +59,28 @@ def test_silent_pipeline_keeps_display_unloaded(tmp_path: Path) -> None:
         check=True,
     )
     assert proc.stdout.split() == ["1", "0"]
+
+
+def test_pipeline_without_renderer_keeps_display_unloaded(tmp_path: Path) -> None:
+    """未注入 ``summary_renderer`` 时，即使 ``print_terminal=True`` 也不拉起 display。"""
+    auxdir = tmp_path / "aux"
+    auxdir.mkdir()
+    shutil.copyfile(FIXTURE, auxdir / "main.log")
+
+    code = (
+        "import sys\n"
+        "from pytexlogs import run_pipeline\n"
+        f"report = run_pipeline(jobname='main', auxdir=r'{auxdir}', print_terminal=True)\n"
+        "print(int(bool(report.tool_results)))\n"
+        "print(int('pytexlogs.display.printer' in sys.modules))\n"
+        "print(int(report.pipeline.render_ms))\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=_clean_env(),
+        check=True,
+    )
+    assert proc.stdout.split() == ["1", "0", "0"]

@@ -10,7 +10,7 @@ import time
 import pytest
 
 from pytexlogs import LogEntry, LogLevel
-from pytexlogs.hints import RULE_IDS, hint_for_entry, hint_for_text
+from pytexlogs.core.hints import RULE_IDS, hint_for_entry, hint_for_text
 
 # --- F1：missing_font 正则灾难性回溯 -----------------------------------------
 

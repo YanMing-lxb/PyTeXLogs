@@ -7,7 +7,7 @@
 
 import pytest
 
-from pytexlogs.hints import hint_for_text
+from pytexlogs.core.hints import hint_for_text
 
 #: (规则 id, 触发文本) —— 与 hints.py 规则表一一对应。
 LATEX_ONLY_CASES: list[tuple[str, str]] = [

@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from pytexlogs.cli.main import main
-from pytexlogs.core.models import LogEntry, LogLevel, ParsedLog
+from pytexlogs.core.engine import SummaryRenderRequest, run_pipeline
+from pytexlogs.core.models import LogEntry, LogLevel, ParsedLog, ReferencesReport
 from pytexlogs.display import format_summary_plain, print_summary
 from pytexlogs.display.formatter import display_width, resolve_summary_width
 from pytexlogs.display.model import RenderSummary
@@ -92,38 +93,40 @@ def test_cjk_title_and_entry_wrap_by_display_width() -> None:
     assert not any(line.lstrip().startswith(tuple("，。；：、")) for line in lines)
 
 
-def test_reference_total_and_top_cited_spacing() -> None:
+def test_reference_count_summary_spacing() -> None:
+    refs = ReferencesReport(
+        tracked=True,
+        mode="bibtex",
+        total=12,
+        added_count=3,
+        removed_count=1,
+        unchanged_count=8,
+    )
     zh = format_summary_plain(
         print_summary(
             [],
             use_logger=False,
             stream=StringIO(),
-            ref_total=12,
-            ref_unchanged=8,
+            refs=refs,
             width=48,
         )
     )
-    assert "[参考文献] 共 12 篇，未变动 8 篇" in zh
-    assert "篇 ，" not in zh
+    assert "[参考文献] 共 12 篇" in zh
+    assert "未变动 8 篇" in zh
 
     en = format_summary_plain(
         print_summary(
             [],
             use_logger=False,
             stream=StringIO(),
-            ref_total=12,
-            ref_unchanged=8,
-            ref_key_counts={"KeyA": 5, "KeyB": 3},
+            refs=refs,
             language="en",
             width=48,
         )
     )
-    assert "Total 12, Unchanged 8" in en
-    assert "12 ,Unchanged" not in en
+    assert "Total 12" in en
+    assert "Unchanged 8" in en
     assert "Next step: " in en
-    top_lines = [line for line in en.splitlines() if line.lstrip().startswith("(1)")]
-    assert top_lines
-    assert all(display_width(line) <= 48 for line in en.splitlines())
 
 
 def test_hint_and_command_hanging_indent() -> None:
@@ -155,38 +158,6 @@ def test_footer_is_independent_block_after_rule() -> None:
     assert lines[footer_index + 1].startswith("        ")
 
 
-def test_reference_added_block_has_leading_rule() -> None:
-    summary = print_summary(
-        [],
-        use_logger=False,
-        stream=StringIO(),
-        ref_added_keys=["alpha"],
-        ref_total=1,
-        width=48,
-    )
-    lines = format_summary_plain(summary).splitlines()
-    added_index = next(i for i, line in enumerate(lines) if line.startswith("[+]"))
-
-    assert lines[added_index - 1] == "-" * 48
-    total_line = next(line for line in lines if "[参考文献] 共 1 篇" in line)
-    assert total_line.startswith("    [参考文献]")
-
-
-def test_top_cited_closing_rule_is_reused_as_footer_separator() -> None:
-    summary = print_summary(
-        [],
-        use_logger=False,
-        stream=StringIO(),
-        ref_key_counts={"KeyA": 2},
-        width=48,
-    )
-    lines = format_summary_plain(summary).splitlines()
-    footer_index = next(i for i, line in enumerate(lines) if line.startswith("下一步："))
-
-    assert lines[footer_index - 1] == "-" * 48
-    assert not lines[footer_index - 2].startswith("-")
-
-
 def test_brief_hint_is_one_line_without_commands() -> None:
     """默认 brief：只给一行说明，不把安装/排查命令塞进摘要。"""
     entry = LogEntry(
@@ -216,30 +187,29 @@ def test_width_is_forwarded_to_renderer(monkeypatch: pytest.MonkeyPatch) -> None
     assert captured["width"] == 52
 
 
-def test_run_pipeline_forwards_summary_width(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    captured: dict[str, object] = {}
+def test_run_pipeline_forwards_summary_width(tmp_path: Path) -> None:
+    captured: list[SummaryRenderRequest] = []
 
-    def fake_print_summary(*args: object, **kwargs: object) -> str:
-        captured.update(kwargs)
-        return ""
+    def fake_renderer(request: SummaryRenderRequest) -> None:
+        captured.append(request)
 
-    monkeypatch.setattr("pytexlogs.display.printer.print_summary", fake_print_summary)
     log = tmp_path / "main.log"
     log.write_text(
         "This is pdfTeX\n! Undefined control sequence.\nl.7 \\badcommand\n",
         encoding="utf-8",
     )
 
-    from pytexlogs.core.engine import run_pipeline
-
-    run_pipeline(
+    report = run_pipeline(
         jobname="main",
         auxdir=tmp_path,
         steps=["pdflatex"],
         print_terminal=True,
+        summary_renderer=fake_renderer,
         summary_width=52,
     )
-    assert captured["width"] == 52
+    assert len(captured) == 1
+    assert captured[0].summary_width == 52
+    assert report.pipeline.render_ms >= 0
 
 
 def test_cli_width_option(capsys: pytest.CaptureFixture[str]) -> None:

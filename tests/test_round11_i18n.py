@@ -11,7 +11,7 @@ import logging
 
 import pytest
 
-from pytexlogs import IgnoreSpec, load_config, run_pipeline
+from pytexlogs import IgnoreSpec, LogLevel, load_config, run_pipeline
 from pytexlogs.cli.main import main
 from pytexlogs.config import ConfigError
 
@@ -39,7 +39,7 @@ def test_tool_failed_text_english(tmp_path) -> None:
     entries = _tool_failed_entries(report)
     assert entries
     assert entries[0].text == "Tool pdflatex failed (non-zero exit code and no parseable log)"
-    assert entries[0].level == "error"
+    assert entries[0].level == LogLevel.ERROR
 
 
 def test_tool_failed_text_chinese_default(tmp_path) -> None:

@@ -118,7 +118,6 @@ def test_summary_full_output():
     result = format_summary_plain(
         print_summary(
             logs,
-            ref_change_report="引用变更报告：新增 3 条，删除 1 条",
             non_quiet=True,
             use_logger=False,
             show_info=True,
@@ -149,9 +148,6 @@ def test_summary_full_output():
     assert "Missing journal field" in result
     assert "Unmatched braces in index entry" in result
 
-    assert "引用变更报告：新增 3 条，删除 1 条" in result
-    assert "引用变更报告：新增 3 条，删除 1 条" in stdout_output
-
     print("完整输出（non_quiet=True, show_info=True）验证通过 ✓")
 
 
@@ -161,7 +157,6 @@ def test_summary_non_quiet_false():
     result = format_summary_plain(
         print_summary(
             logs,
-            ref_change_report=None,
             non_quiet=False,
             use_logger=False,
             show_info=True,
@@ -191,7 +186,6 @@ def test_summary_hide_info():
     result = format_summary_plain(
         print_summary(
             logs,
-            ref_change_report=None,
             non_quiet=True,
             use_logger=False,
             show_info=False,

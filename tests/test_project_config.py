@@ -6,12 +6,14 @@ import json
 from pathlib import Path
 
 import pytest
+from _entry_helpers import make_entry
 
+from pytexlogs.cli._adapters import apply_project_config
 from pytexlogs.cli.args import build_parser
-from pytexlogs.cli.main import _apply_project_config, main
+from pytexlogs.cli.main import main
 from pytexlogs.config import ConfigError, IgnoreSpec, load_config
 from pytexlogs.core.ignore import apply_ignore
-from pytexlogs.core.models import ReportEntry, ToolResultReport
+from pytexlogs.core.models import ToolResultReport
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample.log"
 WARN_FIXTURE = Path(__file__).parent / "fixtures" / "real_miktex" / "lualatex_xecjk_missing_glyph.log"
@@ -116,7 +118,7 @@ def test_cli_explicit_overrides_config() -> None:
     args = parser.parse_args(["--width", "90", "check", "main.log"])
     from pytexlogs.config import Config
 
-    _apply_project_config(args, Config(width=120, lang="en"), ["--width", "90", "check", "main.log"])
+    apply_project_config(args, Config(width=120, lang="en"), ["--width", "90", "check", "main.log"])
     assert args.width == 90
     assert args.lang == "en"
 
@@ -125,9 +127,9 @@ def test_apply_ignore_and_counts() -> None:
     report = ToolResultReport(
         tool_name="pdflatex",
         entries=[
-            ReportEntry(level="error", file="src/main.tex", text="Undefined control sequence"),
-            ReportEntry(level="error", file="src/other.tex", text="Emergency stop"),
-            ReportEntry(level="warning", file="src/main.tex", text="Overfull \\hbox"),
+            make_entry("error", "src/main.tex", text="Undefined control sequence"),
+            make_entry("error", "src/other.tex", text="Emergency stop"),
+            make_entry("warning", "src/main.tex", text="Overfull \\hbox"),
         ],
         stats={},
     )
@@ -162,8 +164,8 @@ def test_apply_ignore_rule_id_with_precondition() -> None:
     report = ToolResultReport(
         tool_name="pdflatex",
         entries=[
-            ReportEntry(level="error", file="main.tex", text="Undefined control sequence."),
-            ReportEntry(level="warning", file="main.tex", text="Other warning."),
+            make_entry("error", "main.tex", text="Undefined control sequence."),
+            make_entry("warning", "main.tex", text="Other warning."),
         ],
         stats={},
     )
@@ -179,7 +181,7 @@ def test_apply_ignore_rule_id_with_precondition() -> None:
 def test_apply_ignore_rule_id() -> None:
     report = ToolResultReport(
         tool_name="pdflatex",
-        entries=[ReportEntry(level="error", file="main.tex", text="Undefined control sequence.")],
+        entries=[make_entry("error", "main.tex", text="Undefined control sequence.")],
         stats={},
     )
     filtered, counts = apply_ignore([report], [IgnoreSpec(rule="undefined_control")], language="en")

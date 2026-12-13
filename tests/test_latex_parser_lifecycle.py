@@ -12,7 +12,7 @@
 import pytest
 
 from pytexlogs import LatexLogParser, parse_log_text
-from pytexlogs.hints import hint_for_text
+from pytexlogs.core.hints import hint_for_text
 
 # --- 1. 连续条目不得二次 flush ---------------------------------------------
 

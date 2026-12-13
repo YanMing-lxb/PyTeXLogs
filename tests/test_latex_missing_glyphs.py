@@ -1,7 +1,7 @@
 """CJK 文档缺少字体时的缺字形警告聚合与提示。"""
 
 from pytexlogs import LatexLogParser
-from pytexlogs.hints import hint_for_text
+from pytexlogs.core.hints import hint_for_text
 
 
 def _log_with_missing_chars(lines: list[str]) -> str:

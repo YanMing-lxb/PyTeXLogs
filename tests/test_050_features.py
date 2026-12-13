@@ -14,9 +14,7 @@ from pytexlogs import (
     hint_for_text,
     plan_default_steps,
     run_pipeline,
-    to_csv,
     to_json,
-    to_sarif,
 )
 from pytexlogs.cli.main import main
 
@@ -32,7 +30,7 @@ def test_write_report_file_creates_json_and_no_tmp(tmp_path: Path) -> None:
     aux.mkdir()
     _write(aux / "main.log", "! LaTeX Error: File `nosuch.sty' not found.\n")
     run_pipeline(jobname="main", auxdir=aux, print_terminal=False, write_report_file=True)
-    out = aux / "main.pytexmk-report.json"
+    out = aux / "main.pytexlogs-report.json"
     assert out.exists(), "报告未写盘"
     data = json.loads(out.read_text(encoding="utf-8"))
     assert data["jobname"] == "main"
@@ -109,8 +107,8 @@ def test_hint_missing_package_has_commands() -> None:
     assert any("miktex" in c for c in hint.commands)
 
 
-def test_severity_filters_exports() -> None:
-    """--severity 必须作用于 json/csv/sarif，而不只是文本。"""
+def test_severity_filters_json() -> None:
+    """--severity 必须作用于 JSON 导出，而不只是文本。"""
     results = [
         ToolResult(
             tool_name="pdflatex",
@@ -125,44 +123,6 @@ def test_severity_filters_exports() -> None:
     data = json.loads(to_json(results, min_level=LogLevel.ERROR))
     texts = [e["text"] for e in data["results"][0]["entries"]]
     assert texts == ["bad"]
-    sarif = to_sarif(results, min_level=LogLevel.ERROR)
-    assert all(r["level"] == "error" for r in sarif["runs"][0]["results"])
-    rules = sarif["runs"][0]["tool"]["driver"]["rules"]
-    assert rules and rules[0]["id"] == "pytexlogs/error"
-    row = to_csv(results, min_level=LogLevel.ERROR).strip().splitlines()
-    assert len(row) == 2 and "warn" not in row[1]
-
-
-def test_sarif_uri_is_posix_and_encoded() -> None:
-    """Windows 反斜杠路径必须转成合法 URI。"""
-    entry = ToolResult(
-        tool_name="pdflatex",
-        category="compile",
-        entries=[LogEntry(level=LogLevel.ERROR, file="chapters\\a b.tex", line=7, text="x")],
-    )
-    sarif = to_sarif([entry])
-    uri = sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
-    assert "\\" not in uri and "%20" in uri
-
-
-def test_sarif_fingerprint_ignores_line_shift() -> None:
-    """同一文件同一条消息换行号后，SARIF 指纹应保持不变。"""
-    first = ToolResult(
-        tool_name="pdflatex",
-        category="compile",
-        entries=[LogEntry(level=LogLevel.ERROR, file="main.tex", line=2, text="same message")],
-    )
-    second = ToolResult(
-        tool_name="pdflatex",
-        category="compile",
-        entries=[LogEntry(level=LogLevel.ERROR, file="main.tex", line=20, text="same message")],
-    )
-    f1 = to_sarif([first])["runs"][0]["results"][0]["partialFingerprints"]["pytexlogs/v1"]
-    f2 = to_sarif([second])["runs"][0]["results"][0]["partialFingerprints"]["pytexlogs/v1"]
-    assert f1 == f2
-    line1 = to_sarif([first])["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["region"]["startLine"]
-    line2 = to_sarif([second])["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["region"]["startLine"]
-    assert (line1, line2) == (2, 20)
 
 
 def test_baseline_ignores_line_shift(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -171,7 +131,7 @@ def test_baseline_ignores_line_shift(tmp_path: Path, capsys: pytest.CaptureFixtu
     aux.mkdir()
     _write(aux / "main.log", "! LaTeX Error: File `siunitx.sty' not found.\n")
     run_pipeline(jobname="main", auxdir=aux, print_terminal=False, write_report_file=True)
-    report = aux / "main.pytexmk-report.json"
+    report = aux / "main.pytexlogs-report.json"
     assert report.exists()
 
     _write(aux / "main.log", "\n\n\n! LaTeX Error: File `siunitx.sty' not found.\n")

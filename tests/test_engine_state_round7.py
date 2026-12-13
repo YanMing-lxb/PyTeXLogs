@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
-from pytexlogs import ProjectStateStore, run_pipeline
+from pytexlogs import LogLevel, ProjectStateStore, run_pipeline
 from pytexlogs.core.manager import LogParserManager
 from pytexlogs.core.models import BaseLogParser, ParsedLog
 from pytexlogs.core.registry import LogParserRegistry
@@ -39,22 +39,31 @@ def test_ref_tracker_ctor_failure_returns_report_with_terminal(tmp_path: Path) -
         def __init__(self, *args: object, **kwargs: object) -> None:
             raise RuntimeError("tracker ctor boom")
 
+    captured: list[object] = []
+
+    def fake_renderer(request: object) -> None:
+        captured.append(request)
+
     with patch("pytexlogs.core.engine.RefChangeTracker", _BoomTracker):
         report = run_pipeline(
             jobname="main",
             auxdir=aux,
             print_terminal=True,
+            summary_renderer=fake_renderer,
         )
 
     assert report is not None
-    assert report.references.current_keys == []
-    assert report.references.added == []
-    assert report.references.removed == []
-    assert report.references.unchanged == []
+    assert report.references.tracked is False
+    assert report.references.total == 0
+    assert report.references.added_count == 0
+    assert report.references.removed_count == 0
+    assert report.references.unchanged_count == 0
+    assert len(captured) == 1
+    assert report.pipeline.render_ms >= 0
 
 
 def test_ref_tracker_extract_failure_returns_report_with_terminal(tmp_path: Path) -> None:
-    """抽取阶段抛异常：同上，``ref_unchanged`` 不得留未绑定变量。"""
+    """抽取阶段抛异常：同上，报告仍可正常返回。"""
     aux = tmp_path / "aux"
     aux.mkdir()
     (aux / "main.log").write_text(SAMPLE_LOG, encoding="utf-8")
@@ -75,15 +84,23 @@ def test_ref_tracker_extract_failure_returns_report_with_terminal(tmp_path: Path
         def diff(self, now: object, old: object) -> dict[str, set[str]]:
             return {"added": set(), "removed": set(), "unchanged": set()}
 
+    captured: list[object] = []
+
+    def fake_renderer(request: object) -> None:
+        captured.append(request)
+
     with patch("pytexlogs.core.engine.RefChangeTracker", _BoomTracker):
         report = run_pipeline(
             jobname="main",
             auxdir=aux,
             print_terminal=True,
+            summary_renderer=fake_renderer,
         )
 
     assert report is not None
-    assert report.references.removed == []
+    assert report.references.removed_count == 0
+    assert len(captured) == 1
+    assert report.pipeline.render_ms >= 0
 
 
 # ---------------------------------------------------------------- 任务 8
@@ -103,7 +120,7 @@ def test_no_aux_no_bcf_keeps_old_cache(tmp_path: Path) -> None:
 
     refs = ProjectStateStore(aux, "main").get_refs()
     assert refs.get("keys") == ["oldkey"], "unknown 模式不得清空旧引用缓存"
-    assert report.references.removed == []
+    assert report.references.removed_count == 0
 
 
 # ---------------------------------------------------------------- 任务 9
@@ -126,7 +143,7 @@ def test_illegal_ignore_pattern_skipped_not_fatal(tmp_path: Path) -> None:
     assert report.config_ignored.ignore_patterns == ["("]
     # 非法模式没有过滤掉任何条目。
     assert report.config_ignored.suppressed_entries == []
-    assert any(e.level == "error" for tr in report.tool_results for e in tr.entries)
+    assert any(e.level == LogLevel.ERROR for tr in report.tool_results for e in tr.entries)
 
 
 # ---------------------------------------------------------------- 任务 10

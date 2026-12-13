@@ -9,8 +9,8 @@
 """
 
 from pytexlogs import LatexLogParser
+from pytexlogs.core.hints import hint_for_text
 from pytexlogs.core.models import LogLevel
-from pytexlogs.hints import hint_for_text
 from pytexlogs.parsers import latex as latex_mod
 
 # --- 1. 文件栈弹栈 -----------------------------------------------------------

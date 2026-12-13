@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from pytexlogs.core.engine import run_pipeline
 from pytexlogs.core.report import dict_to_report
-from pytexlogs.exporters.json_exporter import report_to_dict
+from pytexlogs.exporters.json import report_to_dict
 from pytexlogs.parsers.latex import LatexLogParser
 
 FIXTURE = Path(__file__).parent / "fixtures" / "latex_real" / "overfull_undefined.log"

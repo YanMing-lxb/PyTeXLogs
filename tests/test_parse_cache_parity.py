@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pytexlogs.core import parse_cache
+from pytexlogs.core import cache
 from pytexlogs.parsers.bibtex import BibtexParser
 from pytexlogs.parsers.makeindex import MakeindexParser
 from pytexlogs.parsers.nomencl import NomenclParser
@@ -46,7 +46,7 @@ def test_cache_parity(parser_cls: type, text: str, tmp_path: Path, monkeypatch: 
 
     monkeypatch.delenv("PYTEXLOGS_NO_CACHE")
     warm = parser_cls("main.tex").parse_file(log_path)
-    assert list(parse_cache.cache_dir().glob("*.json")), "首次解析应写入缓存"
+    assert list(cache.cache_dir().glob("*.json")), "首次解析应写入缓存"
 
     def _miss(*args: object, **kwargs: object) -> None:
         pytest.fail("缓存未命中：parse() 不应被再次调用")

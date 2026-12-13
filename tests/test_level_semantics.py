@@ -1,16 +1,21 @@
 """0.6.0 等级语义回归：TYPESET 是"提示"，排在 INFO 之后，不算 warning。"""
 
+from _entry_helpers import make_entry
+
 from pytexlogs import (
+    LEVEL_DISPLAY,
+    LEVEL_LABEL,
+    LEVEL_NAME,
+    LEVEL_ORDER,
     LogEntry,
     LogLevel,
     ParsedPipelineReport,
-    ToolResult,
     ToolResultReport,
-    filter_by_level,
     filter_severity,
 )
-from pytexlogs.cli.args import _SEVERITY_LEVEL, _flatten_entries
-from pytexlogs.core.models import _SEVERITY_RANK, ReportEntry
+from pytexlogs.cli.args import _SEVERITY_LEVEL
+from pytexlogs.core.models import _SEVERITY_RANK
+from pytexlogs.exporters.json import filter_by_level
 
 
 def test_typeset_is_below_info_in_severity() -> None:
@@ -58,21 +63,6 @@ def test_warning_filter_excludes_typesetting() -> None:
     assert [e.level for e in kept] == [LogLevel.ERROR, LogLevel.WARNING]
 
 
-def test_cli_open_entries_filter_uses_canonical_severity() -> None:
-    """--open 走的 _flatten_entries 必须和 filter_by_level 使用同一套等级顺序。"""
-    result = ToolResult(
-        tool_name="pdflatex",
-        category="compile",
-        entries=[
-            LogEntry(level=LogLevel.TYPESET, file="a.tex", line=1, text="Overfull \\hbox"),
-            LogEntry(level=LogLevel.INFO, file="a.tex", line=2, text="note"),
-        ],
-    )
-    flat, min_level = _flatten_entries([result], "info")
-    assert [entry.text for entry, *_rest in flat] == ["note"]
-    assert min_level == LogLevel.INFO
-
-
 def test_report_filter_counts_all_log_levels() -> None:
     """报告过滤后的 severity_counts 必须包含 font/graphic/page 自己的桶。"""
     report = ParsedPipelineReport(
@@ -81,9 +71,9 @@ def test_report_filter_counts_all_log_levels() -> None:
                 tool_name="pdflatex",
                 category="compile",
                 entries=[
-                    ReportEntry(level="font", file="a.tex", line=1, text="font warning"),
-                    ReportEntry(level="graphic", file="a.tex", line=2, text="graphic warning"),
-                    ReportEntry(level="error", file="a.tex", line=3, text="error"),
+                    make_entry("font", "a.tex", 1, "font warning"),
+                    make_entry("graphic", "a.tex", 2, "graphic warning"),
+                    make_entry("error", "a.tex", 3, "error"),
                 ],
             )
         ]
@@ -94,3 +84,31 @@ def test_report_filter_counts_all_log_levels() -> None:
     assert bucket["graphic"] == 1
     assert bucket["error"] == 1
     assert bucket["total"] == 3
+
+
+def test_level_order_matches_enum_severity() -> None:
+    """展示分组顺序与枚举 severity 顺序一致（INFO 在 TYPESET 之前）。"""
+    assert list(LEVEL_ORDER) == [lv.value for lv in sorted(LogLevel, key=lambda x: x.severity)]
+    assert list(LEVEL_ORDER) == list(LEVEL_NAME.values())
+
+
+def test_level_label_covers_all_levels() -> None:
+    """短标签覆盖全部等级，且与元数据里的 short_label 同源。"""
+    assert set(LEVEL_LABEL) == {lv.value for lv in LogLevel}
+    for name, meta in LEVEL_DISPLAY.items():
+        assert LEVEL_LABEL[name] == meta.short_label
+        assert meta.short_label
+
+
+def test_level_titles_and_labels_have_english() -> None:
+    """英文 locale 下七个等级的标题/短标签都有映射，不回退到中文。"""
+    from pytexlogs.display.formatter import _BuiltinDictTranslations
+
+    def _has_cjk(s: str) -> bool:
+        return any("一" <= ch <= "鿿" for ch in s)
+
+    for meta in LEVEL_DISPLAY.values():
+        assert meta.title in _BuiltinDictTranslations, meta.title
+        assert meta.short_label in _BuiltinDictTranslations, meta.short_label
+        assert not _has_cjk(_BuiltinDictTranslations[meta.title]), meta.title
+        assert not _has_cjk(_BuiltinDictTranslations[meta.short_label]), meta.short_label

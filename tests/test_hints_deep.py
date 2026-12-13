@@ -3,8 +3,8 @@
 from io import StringIO
 
 from pytexlogs import LogEntry, LogLevel, ParsedLog
+from pytexlogs.core.hints import detect_missing_package, hint_for_entry, hint_for_text
 from pytexlogs.display import format_summary_plain, print_summary
-from pytexlogs.hints import detect_missing_package, hint_for_entry, hint_for_text
 
 
 def test_unicode_symbol_branch_keeps_command_mapping_not_engine() -> None:

@@ -1,6 +1,5 @@
-"""Round 9 回归：.bcf 语义、CSV 注入、写盘失败原因、列表异常字段、展示入参。"""
+"""Round 9 回归：.bcf 语义、写盘失败原因、列表异常字段、展示入参。"""
 
-import csv
 import io
 import json
 from pathlib import Path
@@ -19,7 +18,6 @@ from pytexlogs import (
     parse_log_file,
     print_summary,
     run_pipeline,
-    to_csv,
     to_json,
 )
 from pytexlogs.core.registry import LogParserRegistry
@@ -55,21 +53,6 @@ def test_bcf_is_not_generic_log_suffix_but_explicit_parse_works(
     results = parse_auxdir("main", tmp_path)
     assert [r.tool_name for r in results] == ["biber"]
     assert results[0].stats.stats["unique_citations"] == 2
-
-
-def test_csv_formula_cells_are_escaped() -> None:
-    entry = LogEntry(
-        level=LogLevel.ERROR,
-        file="+file.tex",
-        line=3,
-        text='=HYPERLINK("https://example.invalid")',
-    )
-
-    rows = list(csv.reader(io.StringIO(to_csv([entry], include_hints=False))))
-
-    assert rows[1][0] == "'+file.tex"
-    assert rows[1][5].startswith("'=HYPERLINK")
-    assert rows[1][5].endswith(")")  # 只加前缀，不丢失原文本
 
 
 def test_run_pipeline_records_report_write_result(tmp_path: Path) -> None:
@@ -119,23 +102,6 @@ def test_print_summary_plain_keeps_level_symbol() -> None:
     text = buf.getvalue()
     assert "[一般编译]" in text
     assert "[E]" in text
-
-
-def test_reference_summary_plain_keeps_labels() -> None:
-    buf = io.StringIO()
-
-    print_summary(
-        [],
-        use_logger=False,
-        ref_added_keys=["alpha"],
-        ref_total=1,
-        ref_key_counts={"alpha": 2},
-        stream=buf,
-    )
-
-    text = buf.getvalue()
-    assert "[+] [参考文献] 新增 1:" in text
-    assert "(*) [参考文献] 引用 Top 5:" in text
 
 
 def test_print_summary_accepts_tool_results_and_mixed_lists() -> None:

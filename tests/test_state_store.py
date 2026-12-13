@@ -1,8 +1,8 @@
 """用例：ProjectStateStore —— 单文件多命名空间状态存储。
 
 核心保障：
-  1. 命名空间隔离：写 pytexmk 不会抹掉 pytexlogs，反之亦然（历史上
-     save_cache() 是整文件覆写，必然互相覆盖）。
+  1. 命名空间隔离：库自己的 ``pytexlogs`` 段与调用方命名空间各写各的，
+     双方数据互不覆盖（历史上 save_cache() 是整文件覆写，必然互相覆盖）。
   2. 严格 schema v3：旧扁平格式读取即丢弃。
   3. 原子写：中断不会留下半截 JSON。
   4. 任何异常都降级为空状态，绝不打断主流程。
@@ -18,10 +18,14 @@ from pytexlogs.core.state import (
     SCHEMA_VERSION,
 )
 
+#: 测试里模拟的第二个写入者（上层调用方）命名空间名；与库自己的 ``pytexlogs``
+#: 段隔离，库不规定其它写入者的键名。
+CALLER_NS = "caller"
+
 
 def test_filename_constant():
-    """文件名单点定义，两个库必须指向同一个文件。"""
-    assert PROJECT_STATE_FILENAME == ".pytexmk_refcache.json"
+    """文件名单点定义；库与上层调用方指向同一个文件。"""
+    assert PROJECT_STATE_FILENAME == ".pytexlogs-state.json"
     assert SCHEMA_VERSION == 3
 
 
@@ -41,23 +45,23 @@ def test_update_refs_creates_namespace(tmp_path):
 
 
 def test_namespaces_do_not_clobber_each_other(tmp_path):
-    """核心回归：pytexlogs 与 pytexmk 各写各的，双方数据都还在。"""
+    """核心回归：库段与调用方段各写各的，双方数据都还在。"""
     store = ProjectStateStore(tmp_path, "main")
     store.update_refs(keys=["cite1"])
-    store.update_build(fingerprint="sha256:abc", round=3)
+    store.update_section(CALLER_NS, "build", fingerprint="sha256:abc", round=3)
 
     data = store.load()
     assert data["pytexlogs"]["refs"]["keys"] == ["cite1"]
-    assert data["pytexmk"]["build"]["fingerprint"] == "sha256:abc"
-    assert data["pytexmk"]["build"]["round"] == 3
+    assert data[CALLER_NS]["build"]["fingerprint"] == "sha256:abc"
+    assert data[CALLER_NS]["build"]["round"] == 3
 
 
-def test_update_build_merges_instead_of_replacing(tmp_path):
+def test_update_section_merges_instead_of_replacing(tmp_path):
     store = ProjectStateStore(tmp_path, "main")
-    store.update_build(fingerprint="f1", round=2, converged=True)
-    store.update_build(round=3)
+    store.update_section(CALLER_NS, "build", fingerprint="f1", round=2, converged=True)
+    store.update_section(CALLER_NS, "build", round=3)
 
-    build = store.get_build()
+    build = store.get_namespace(CALLER_NS).get("build", {})
     assert build["fingerprint"] == "f1"  # 旧键保留
     assert build["round"] == 3  # 新键覆盖
     assert build["converged"] is True
@@ -65,22 +69,22 @@ def test_update_build_merges_instead_of_replacing(tmp_path):
 
 def test_replace_namespace_drops_old_keys(tmp_path):
     store = ProjectStateStore(tmp_path, "main")
-    store.update_build(a=1, b=2)
-    store.replace_namespace("pytexmk", {"other": True})
+    store.update_section(CALLER_NS, "build", a=1, b=2)
+    store.replace_namespace(CALLER_NS, {"other": True})
 
-    assert store.get_namespace("pytexmk") == {"other": True}
+    assert store.get_namespace(CALLER_NS) == {"other": True}
 
 
 def test_remove_namespace_keeps_others(tmp_path):
-    """pytexmk -c 只该丢弃自己的构建基线，不能连带删掉引用缓存。"""
+    """调用方清理只该丢弃自己的命名空间，不能连带删掉引用缓存。"""
     store = ProjectStateStore(tmp_path, "main")
     store.update_refs(keys=["keep-me"])
-    store.update_build(round=5)
+    store.update_section(CALLER_NS, "build", round=5)
 
-    assert store.remove_namespace("pytexmk") is True
+    assert store.remove_namespace(CALLER_NS) is True
 
     data = store.load()
-    assert "pytexmk" not in data
+    assert CALLER_NS not in data
     assert data["pytexlogs"]["refs"]["keys"] == ["keep-me"]
 
 
@@ -138,7 +142,7 @@ def test_v2_file_gets_upgraded_on_next_write(tmp_path):
 def test_atomic_write_leaves_no_temp_files(tmp_path):
     store = ProjectStateStore(tmp_path, "main")
     for i in range(5):
-        store.update_build(round=i)
+        store.update_section(CALLER_NS, "build", round=i)
 
     leftovers = [p.name for p in tmp_path.iterdir() if p.suffix == ".tmp"]
     assert leftovers == []
@@ -146,46 +150,36 @@ def test_atomic_write_leaves_no_temp_files(tmp_path):
 
 def test_lock_file_is_released(tmp_path):
     store = ProjectStateStore(tmp_path, "main")
-    store.update_build(round=1)
+    store.update_section(CALLER_NS, "build", round=1)
 
     assert not store.lock_path.exists()
 
 
 def test_concurrent_style_updates_accumulate(tmp_path):
-    """模拟两个工具交替写入，双方的键都不能丢。"""
+    """模拟两个写入者交替写入，双方的键都不能丢。"""
     logs = ProjectStateStore(tmp_path, "main")
-    mk = ProjectStateStore(tmp_path, "main")
+    caller = ProjectStateStore(tmp_path, "main")
 
     for i in range(3):
         logs.update_refs(keys=[f"k{i}"])
-        mk.update_build(round=i)
+        caller.update_section(CALLER_NS, "build", round=i)
 
     data = ProjectStateStore(tmp_path, "main").load()
     assert data["pytexlogs"]["refs"]["keys"] == ["k2"]
-    assert data["pytexmk"]["build"]["round"] == 2
-
-
-def test_clear_removes_file(tmp_path):
-    store = ProjectStateStore(tmp_path, "main")
-    store.update_build(round=1)
-    assert store.path.exists()
-
-    assert store.clear() is True
-    assert not store.path.exists()
-    assert store.clear() is True  # 幂等
+    assert data[CALLER_NS]["build"]["round"] == 2
 
 
 def test_creates_missing_auxdir(tmp_path):
     target = tmp_path / "Auxiliary" / "nested"
     store = ProjectStateStore(target, "main")
 
-    assert store.update_build(round=1) is True
+    assert store.update_section(CALLER_NS, "build", round=1) is True
     assert store.path.exists()
 
 
 def test_timestamp_and_job_recorded(tmp_path):
     store = ProjectStateStore(tmp_path, "main")
-    store.update_build(round=1)
+    store.update_section(CALLER_NS, "build", round=1)
 
     data = store.load()
     assert "timestamp" in data

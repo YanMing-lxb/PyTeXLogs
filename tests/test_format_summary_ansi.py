@@ -52,3 +52,32 @@ def test_error_line_uses_red_sgr() -> None:
 def test_public_export_registered() -> None:
     assert "format_summary_ansi" in pytexlogs.__all__
     assert pytexlogs.format_summary_ansi is format_summary_ansi
+
+
+class _SpyConsole:
+    """记录 print 调用的假 Console；不依赖 rich 即可验证注入复用路径。"""
+
+    def __init__(self) -> None:
+        self.printed: list[str] = []
+
+    def print(self, markup: str) -> None:
+        self.printed.append(markup)
+
+
+def test_injected_console_reused_for_emission() -> None:
+    summary = _summary()
+    spy = _SpyConsole()
+    out = format_summary_ansi(summary, console=spy)
+
+    assert out == ""
+    assert len(spy.printed) == len(summary.lines)
+    # 注入路径落 markup 源串；颜色策略由注入的 console 自己决定。
+    assert spy.printed[0]
+
+
+def test_color_false_with_injected_console_still_plain() -> None:
+    summary = _summary()
+    spy = _SpyConsole()
+    out = format_summary_ansi(summary, color=False, console=spy)
+    assert out == format_summary_plain(summary)
+    assert spy.printed == []

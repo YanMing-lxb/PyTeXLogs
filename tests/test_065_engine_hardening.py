@@ -11,7 +11,7 @@ import pytest
 from pytexlogs.core.engine import _infer_jobname, run_pipeline
 from pytexlogs.core.manager import LogParserManager
 from pytexlogs.core.models import BaseLogParser, ParsedLog
-from pytexlogs.core.reftracker import RefChangeTracker
+from pytexlogs.core.refs import RefChangeTracker
 from pytexlogs.core.registry import LogParserRegistry
 from pytexlogs.core.state import ProjectStateStore
 from pytexlogs.parsers.glossaries import GlossariesParser

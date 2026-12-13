@@ -1,6 +1,5 @@
 """Round 10 CLI 修复回归：裸路径等价 ``check``、解析失败在所有格式可见。"""
 
-import importlib
 import io
 import json
 import sys
@@ -10,9 +9,6 @@ import pytest
 
 from pytexlogs.cli.main import main
 from pytexlogs.core.models import ToolResultReport
-
-#: 包的 ``__init__`` 把 ``main`` 暴露成函数，模块对象要从 sys.modules 里取。
-_cli_main_module = importlib.import_module("pytexlogs.cli.main")
 
 #: 与 tests/fixtures/sample.log 同构：pdfTeX 头 + 一个可识别的 ERROR。
 _LOG_TEXT = (
@@ -61,7 +57,7 @@ def parse_failure(monkeypatch: pytest.MonkeyPatch) -> None:
             )
         ]
 
-    monkeypatch.setattr(_cli_main_module, "_collect_from_paths", _fake_collect)
+    monkeypatch.setattr("pytexlogs.cli._pipeline.collect_from_paths", _fake_collect)
 
 
 def test_bare_path_matches_check(main_log: Path) -> None:
@@ -84,21 +80,6 @@ def test_bare_path_with_lang_en(main_log: Path) -> None:
     assert "Error Summary" in out_bare
 
 
-def test_bare_path_with_open_dry_run(main_log: Path) -> None:
-    """``pytexlogs main.log --open`` 可用（尾随选项不能被当成路径）。"""
-    rc, _out, err = _run(
-        [
-            str(main_log),
-            "--open",
-            "--editor",
-            "custom:code --goto %f:%l",
-            "--dry-run",
-        ]
-    )
-    assert rc == 1
-    assert "[dry-run open]" in err
-
-
 def test_bare_path_with_value_options(main_log: Path) -> None:
     """新增的取值选项放在裸路径前也必须跳过其值，不能把值当路径。"""
     rc, out, err = _run(
@@ -107,8 +88,6 @@ def test_bare_path_with_value_options(main_log: Path) -> None:
             "3",
             "--min-box-pt",
             ".5",
-            "--sarif-rule-style",
-            "rule",
             "--severity",
             "all",
             str(main_log),
@@ -142,23 +121,6 @@ def test_parse_failure_visible_in_json(parse_failure: None) -> None:
         "message": "boom",
     }
     assert "RuntimeError" in out
-
-
-@pytest.mark.parametrize("fmt", ["csv", "sarif"])
-def test_parse_failure_warns_on_stderr(parse_failure: None, fmt: str) -> None:
-    """csv/sarif：失败信息走 stderr 的 warning，stdout 载荷保持干净。"""
-    rc, out, err = _run(["check", "broken.log", "--format", fmt])
-
-    assert rc == 0
-    assert "warning" in err
-    assert "pdflatex" in err
-    assert "RuntimeError" in err
-    assert "RuntimeError" not in out
-    # stdout 仍是可解析的载荷。
-    if fmt == "csv":
-        assert out.startswith(("file,line,level", "\ufefffile,line,level"))
-    else:
-        assert "$schema" in json.loads(out)
 
 
 def test_subcommands_and_version_unaffected(main_log: Path) -> None:

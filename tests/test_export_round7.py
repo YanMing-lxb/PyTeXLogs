@@ -8,6 +8,8 @@
 
 import json
 
+from _entry_helpers import make_entry
+
 from pytexlogs import (
     LogEntry,
     LogLevel,
@@ -17,7 +19,7 @@ from pytexlogs import (
     run_pipeline,
     to_json,
 )
-from pytexlogs.core.models import REPORT_SCHEMA_VERSION, ReportEntry
+from pytexlogs.core.models import REPORT_SCHEMA_VERSION
 from pytexlogs.parsers.latex import LatexLogParser
 
 _SAMPLE_LOG = "! Undefined control sequence.\nl.5 \\foobar\n"
@@ -30,7 +32,7 @@ def _mixed_results() -> list[object]:
         importance="medium",
         source_path="main.blg",
         entries=[
-            ReportEntry(level="warning", file="refs.bib", line=10, text="w1"),
+            make_entry("warning", "refs.bib", 10, "w1"),
         ],
         stats={"entries_count": 1, "warning": 1},
     )

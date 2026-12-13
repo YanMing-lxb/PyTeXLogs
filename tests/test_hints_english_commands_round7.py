@@ -10,7 +10,7 @@ import re
 
 import pytest
 
-from pytexlogs.hints import hint_for_text
+from pytexlogs.core.hints import hint_for_text
 
 CJK_RE = re.compile(r"[一-鿿　-ヿ＀-￯]")
 #: 英文命令中不允许出现的中文槽位（`<main file>` / `<engine>` 等英文槽位除外）。

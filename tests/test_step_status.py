@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pytexlogs import LogLevel
 from pytexlogs.core.engine import run_pipeline
 
 
@@ -18,7 +19,7 @@ def test_failed_step_without_log_becomes_tool_failed_entry(tmp_path: Path) -> No
     assert report.pipeline.failed_steps == ["pdflatex"]
     assert report.pipeline.step_status == {"pdflatex": "failed", "biber": "ok"}
     entries = [entry for result in report.tool_results for entry in result.entries]
-    assert any(entry.rule_id == "tool_failed" and entry.level == "error" for entry in entries)
+    assert any(entry.rule_id == "tool_failed" and entry.level == LogLevel.ERROR for entry in entries)
 
 
 def test_ok_steps_do_not_synthesize_entries(tmp_path: Path) -> None:

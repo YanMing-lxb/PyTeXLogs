@@ -6,7 +6,6 @@ import io
 
 from pytexlogs.core.models import LogEntry, LogLevel, ParsedLog
 from pytexlogs.display import format_summary_plain, print_summary
-from pytexlogs.exporters.sarif_exporter import to_sarif
 from pytexlogs.parsers.latex import LatexLogParser
 
 
@@ -133,10 +132,3 @@ def test_cli_min_box_pt_filters_rank(tmp_path) -> None:
     block = proc.stdout.split("最宽盒子", 1)[1]
     assert "20.00pt" in block
     assert "3.00pt" not in block
-
-
-def test_sarif_region_carries_end_line() -> None:
-    parsed = ParsedLog(entries=[_box_entry(12.0, 40)])
-    data = to_sarif(parsed)
-    region = data["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["region"]
-    assert region == {"startLine": 40, "endLine": 41}

@@ -1,17 +1,17 @@
-"""稳定诊断 ID（``rule_id``）：解析器结构化 ID、hints 回退、SARIF 与 baseline。
+"""稳定诊断 ID（``rule_id``）：解析器结构化 ID、hints 回退与 baseline。
 
-目标：同一类问题即使上游文案改写，也能在 SARIF 规则、baseline 去重和
+目标：同一类问题即使上游文案改写，也能在 baseline 去重和
 ``--max-rule`` 预算里保持同一身份。
 """
 
 import json
 from pathlib import Path
 
-from pytexlogs.cli.main import _entry_key, _filter_against_baseline
+from _entry_helpers import make_entry
+
 from pytexlogs.core.engine import run_pipeline
-from pytexlogs.core.models import ReportEntry, ToolResultReport
-from pytexlogs.exporters.csv_exporter import to_csv
-from pytexlogs.exporters.sarif_exporter import to_sarif
+from pytexlogs.core.models import ToolResultReport
+from pytexlogs.core.report import entry_key, filter_against_baseline
 from pytexlogs.parsers.latex import LatexLogParser
 
 _LOG = (
@@ -51,7 +51,8 @@ def test_baseline_matches_by_rule_when_wording_changes(tmp_path: Path) -> None:
     baseline.write_text(
         json.dumps(
             {
-                "results": [
+                "schema_version": 4,
+                "tool_results": [
                     {
                         "tool_name": "latex",
                         "category": "compile",
@@ -65,7 +66,7 @@ def test_baseline_matches_by_rule_when_wording_changes(tmp_path: Path) -> None:
                             }
                         ],
                     }
-                ]
+                ],
             }
         ),
         encoding="utf-8",
@@ -75,52 +76,22 @@ def test_baseline_matches_by_rule_when_wording_changes(tmp_path: Path) -> None:
             tool_name="latex",
             category="compile",
             entries=[
-                ReportEntry(
-                    level="error",
-                    file="a.tex",
-                    line=3,
-                    text="LaTeX Error: File `x.sty' not found (new wording).",
+                make_entry(
+                    "error",
+                    "a.tex",
+                    3,
+                    "LaTeX Error: File `x.sty' not found (new wording).",
                     rule_id="missing_file",
                 )
             ],
         )
     ]
 
-    filtered = _filter_against_baseline(current, baseline)
+    filtered = filter_against_baseline(current, baseline)
     assert filtered[0].entries == []
 
 
 def test_entry_key_has_rule_and_legacy_variants() -> None:
-    keys = _entry_key("error", "a.tex", 1, "same text", "missing_file")
+    keys = entry_key("error", "a.tex", 1, "same text", "missing_file")
     assert any(key.startswith("rule|") for key in keys)
     assert any(key.startswith("text|") for key in keys)
-
-
-def test_sarif_uses_rule_ids_and_style_switch() -> None:
-    report = ToolResultReport(
-        tool_name="latex",
-        category="compile",
-        entries=[
-            ReportEntry(level="error", file="a.tex", line=1, text="bad", rule_id="missing_file"),
-            ReportEntry(level="error", file="a.tex", line=2, text="worse", rule_id="overfull_hbox"),
-        ],
-    )
-    sarif = to_sarif([report])
-    assert [r["ruleId"] for r in sarif["runs"][0]["results"]] == [
-        "pytexlogs/missing_file",
-        "pytexlogs/overfull_hbox",
-    ]
-
-    legacy = to_sarif([report], rule_id_style="level")
-    assert {r["ruleId"] for r in legacy["runs"][0]["results"]} == {"pytexlogs/error"}
-
-
-def test_csv_header_appends_rule_id() -> None:
-    report = ToolResultReport(
-        tool_name="latex",
-        category="compile",
-        entries=[ReportEntry(level="warning", file="a.tex", line=1, text="w", rule_id="overfull_hbox")],
-    )
-    header = to_csv([report]).splitlines()[0].split(",")
-    assert header[-1] == "rule_id"
-    assert header[:8] == ["file", "line", "level", "category", "tool", "text", "hint", "source_path"]

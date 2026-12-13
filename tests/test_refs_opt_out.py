@@ -18,8 +18,8 @@ def test_include_references_false_skips_tracking(tmp_path: Path) -> None:
         )
     assert report.pipeline.references_tracked is False
     assert report.pipeline.refs_ms == 0
-    assert report.references.current_keys == []
-    assert not (tmp_path / ".pytexmk_refcache.json").exists()
+    assert report.references.tracked is False
+    assert not (tmp_path / ".pytexlogs-state.json").exists()
 
 
 def test_include_references_default_keeps_old_behavior(tmp_path: Path) -> None:

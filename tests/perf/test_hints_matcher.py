@@ -27,7 +27,7 @@ import time
 import pytest
 
 from pytexlogs import LatexLogParser, LogEntry, LogLevel
-from pytexlogs.hints import hint_for_entry, hint_for_text
+from pytexlogs.core.hints import hint_for_entry, hint_for_text
 
 #: 用例 1：100k 行混合日志（解析 + 全量条目匹配）总耗时上限（秒）。
 CASE1_BUDGET_S = 2.0

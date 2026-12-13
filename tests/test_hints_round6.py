@@ -9,7 +9,7 @@ P0-2：``fontspec_font_not_found`` 按“字体名 / 文件名”两种模式分
 
 import pytest
 
-from pytexlogs.hints import hint_for_text
+from pytexlogs.core.hints import hint_for_text
 
 # --- P0-1：定义命令裸名称提取 ---
 

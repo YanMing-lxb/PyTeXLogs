@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from pytexlogs.hints import hint_for_entry, hint_for_text
+from pytexlogs.core.hints import hint_for_entry, hint_for_text
 from pytexlogs.parsers.biber import BiberParser
 from pytexlogs.parsers.latex import LatexLogParser
 

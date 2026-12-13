@@ -1,12 +1,11 @@
-"""Round 10 回归：默认报告落盘位置与脏行号容错。"""
+"""Round 10 回归：默认报告落盘位置与条目转换点恒等语义。"""
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from pytexlogs import run_pipeline
+from pytexlogs import LogEntry, LogLevel, run_pipeline
 from pytexlogs.core.engine import _entry_to_report
 
 
@@ -26,7 +25,7 @@ def test_default_report_written_to_cwd_when_auxdir_is_ephemeral(
     try:
         assert report_path.exists()
         assert report_path.parent.resolve() == tmp_path.resolve()
-        assert report_path.name == "main.pytexmk-report.json"
+        assert report_path.name == "main.pytexlogs-report.json"
         payload = json.loads(report_path.read_text(encoding="utf-8"))
         assert payload["jobname"] == "main"
     finally:
@@ -41,7 +40,7 @@ def test_default_report_written_to_auxdir_when_auxdir_is_real(tmp_path: Path) ->
 
     report_path = Path(report.report_write.path or "")
     try:
-        assert report_path == tmp_path / "main.pytexmk-report.json"
+        assert report_path == tmp_path / "main.pytexlogs-report.json"
         assert report_path.exists()
     finally:
         report_path.unlink(missing_ok=True)
@@ -64,14 +63,21 @@ def test_report_write_failure_still_reported(tmp_path: Path, monkeypatch: pytest
     assert report.report_write.error
 
 
-def test_entry_to_report_tolerates_dirty_line() -> None:
-    dirty = SimpleNamespace(level="error", file="a.tex", line="12a", text="x")
-    numeric = SimpleNamespace(level="error", file="a.tex", line="12", text="x")
-    missing = SimpleNamespace(level="error", file="a.tex", line=None, text="x")
+def test_entry_to_report_returns_same_entry_and_fills_rule_id() -> None:
+    entry = LogEntry(
+        level=LogLevel.ERROR,
+        file="a.tex",
+        line=12,
+        text="! Undefined control sequence.",
+    )
+    result = _entry_to_report(entry, tool_name="latex")
+    assert result is entry
+    assert result.rule_id == "undefined_control"
 
-    assert _entry_to_report(dirty).line == 0
-    assert _entry_to_report(numeric).line == 12
-    assert _entry_to_report(missing).line is None
+    existing = LogEntry(level=LogLevel.WARNING, file="a.tex", line=1, text="x", rule_id="keep_me")
+    again = _entry_to_report(existing, tool_name="latex")
+    assert again is existing
+    assert again.rule_id == "keep_me"
 
 
 def test_pipeline_meta_exposes_stage_timings(tmp_path: Path) -> None:

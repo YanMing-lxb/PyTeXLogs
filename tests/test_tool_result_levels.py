@@ -1,17 +1,19 @@
 """ToolResultReport 的等级筛选 API 与 ParsedLog 口径一致性。"""
 
+from _entry_helpers import make_entry
+
 from pytexlogs import LogLevel, ToolResultReport
-from pytexlogs.core.models import ParsedLog, ReportEntry
+from pytexlogs.core.models import ParsedLog
 
 
 def _report():
     return ToolResultReport(
         tool_name="makeindex",
         entries=[
-            ReportEntry(level="error", text="bad style"),
-            ReportEntry(level="warning", text="mild"),
-            ReportEntry(level="warning", text="mild2"),
-            ReportEntry(level="info", text="note"),
+            make_entry("error", text="bad style"),
+            make_entry("warning", text="mild"),
+            make_entry("warning", text="mild2"),
+            make_entry("info", text="note"),
         ],
     )
 

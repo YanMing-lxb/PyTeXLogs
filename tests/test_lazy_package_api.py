@@ -38,7 +38,7 @@ def test_import_only_loads_package_and_version() -> None:
         "import pytexlogs\n"
         "print(json.dumps(sorted(m for m in sys.modules if m.startswith('pytexlogs'))))"
     )
-    assert result == ["pytexlogs", "pytexlogs.version"], result
+    assert result == ["pytexlogs", "pytexlogs.base", "pytexlogs.base.version"], result
 
 
 def test_all_names_resolve_and_stay_identical() -> None:

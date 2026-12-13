@@ -1,13 +1,13 @@
 """round6 P2-5：``docs/hints-reference.md`` 规则表与 ``RULE_IDS`` 顺序锁定。
 
-文档表的 ``rule_id`` 必须与 :data:`pytexlogs.hints.RULE_IDS` 一一对应且顺序一致：
+文档表的 ``rule_id`` 必须与 :data:`pytexlogs.core.hints.RULE_IDS` 一一对应且顺序一致：
 缺项、多项、顺序错位都必须失败。本测试只做一致性断言，不反向修改文档。
 """
 
 import re
 from pathlib import Path
 
-from pytexlogs.hints import RULE_IDS
+from pytexlogs.core.hints import RULE_IDS
 
 _DOC_PATH = Path(__file__).resolve().parent.parent / "docs" / "hints-reference.md"
 _ROW_RE = re.compile(r"^\| `([a-z0-9_]+)` \|", re.MULTILINE)

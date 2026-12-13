@@ -1,4 +1,4 @@
-"""消费边界契约：PyTeXMK 不应再手写 LogEntry 重建或丢失结构化字段。"""
+"""消费边界契约：单一 ``LogEntry`` 贯穿解析→编排→报告→渲染，结构化字段不得丢失。"""
 
 from __future__ import annotations
 
@@ -9,8 +9,6 @@ from pytexlogs.core.models import (
     LogEntry,
     LogLevel,
     ParsedLog,
-    ParsedPipelineReport,
-    ReportEntry,
     ToolResult,
     ToolResultReport,
 )
@@ -30,15 +28,15 @@ def test_hint_for_entry_prefers_parsed_rule_id() -> None:
     assert hint.rule_id == "overfull_hbox"
 
 
-def test_report_entry_round_trip_preserves_structured_fields() -> None:
-    entry = next(item for item in _parsed().entries if item.rule_id == "overfull_hbox")
-    report_entry = ReportEntry.from_log_entry(entry)
-    restored = report_entry.to_log_entry()
-    assert restored.rule_id == entry.rule_id
-    assert restored.line_end == entry.line_end
-    assert restored.page == entry.page
-    assert restored.metrics == entry.metrics
-    assert restored.context == entry.context
+def test_folded_report_preserves_structured_fields() -> None:
+    parsed = _parsed()
+    report = ToolResultReport._from_parsed_log(parsed)
+    for original, kept in zip(parsed.entries, report.entries, strict=True):
+        assert kept.rule_id == original.rule_id
+        assert kept.line_end == original.line_end
+        assert kept.page == original.page
+        assert kept.metrics == original.metrics
+        assert kept.context == original.context
 
 
 def test_from_parsed_log_uses_structural_rule_id_before_hints() -> None:
@@ -55,12 +53,11 @@ def test_from_parsed_log_uses_structural_rule_id_before_hints() -> None:
         tool_name="latex",
         category="compile",
     )
-    report = ToolResultReport.from_parsed_log(parsed)
+    report = ToolResultReport._from_parsed_log(parsed)
     assert report.entries[0].rule_id == "overfull_hbox"
 
 
-def test_tool_result_to_report_fills_missing_rule_id() -> None:
-    """ToolResult.to_report() 与 from_parsed_log 一样，必须补齐稳定规则 ID。"""
+def test_tool_result_fold_fills_missing_rule_id() -> None:
     result = ToolResult(
         tool_name="latex",
         category="compile",
@@ -73,14 +70,34 @@ def test_tool_result_to_report_fills_missing_rule_id() -> None:
             )
         ],
     )
-    report = result.to_report()
+    report = ToolResultReport._from_tool_result(result)
     assert report.entries[0].rule_id == "undefined_control"
+
+
+def test_engine_entry_conversion_fills_missing_rule_id() -> None:
+    """engine 的条目转换点同样在出报告前预填 rule_id（结构化优先、hints 回退）。"""
+    from pytexlogs.core.engine import _entry_to_report
+
+    entry = LogEntry(
+        level=LogLevel.ERROR,
+        file="main.tex",
+        line=5,
+        text="! Undefined control sequence.",
+    )
+    report_entry = _entry_to_report(entry, tool_name="latex")
+    assert report_entry.rule_id == "undefined_control"
+
+    # 已有 rule_id 时不被覆盖；转换点返回的仍是同一对象。
+    existing = LogEntry(level=LogLevel.WARNING, file="a.tex", line=1, text="x", rule_id="keep_me")
+    again = _entry_to_report(existing, tool_name="latex")
+    assert again is existing
+    assert again.rule_id == "keep_me"
 
 
 def test_tool_result_to_parsed_log_preserves_filtered_entries() -> None:
     parsed = _parsed()
-    report = ToolResultReport.from_parsed_log(parsed)
-    warnings = [entry for entry in report.entries if entry.level == "warning"]
+    report = ToolResultReport._from_parsed_log(parsed)
+    warnings = [entry for entry in report.entries if entry.level == LogLevel.WARNING]
     filtered = report.to_parsed_log(entries=warnings)
     assert len(filtered.entries) == len(warnings)
     assert all(entry.rule_id for entry in filtered.entries)
@@ -88,17 +105,13 @@ def test_tool_result_to_parsed_log_preserves_filtered_entries() -> None:
     assert filtered.category == report.category
 
 
-def test_pipeline_report_to_parsed_logs_preserves_tools() -> None:
+def test_parsed_log_round_trip_preserves_structured_fields() -> None:
     parsed = _parsed()
-    tool = ToolResultReport.from_parsed_log(parsed)
-    report = ParsedPipelineReport(jobname="main", tool_results=[tool])
-    restored = report.to_parsed_logs()
-    assert len(restored) == 1
-    assert restored[0].tool_name == tool.tool_name
-    assert any(entry.rule_id for entry in restored[0].entries)
-    # pipeline 级无损还原必须保留全部结构化字段（回归 demo 手写重建丢
-    # rule_id / metrics / context 的同类问题）。
-    for original, back in zip(parsed.entries, restored[0].entries, strict=True):
+    report = ToolResultReport._from_parsed_log(parsed)
+    warnings = [entry for entry in report.entries if entry.level == LogLevel.WARNING]
+    restored = report.to_parsed_log(entries=warnings)
+
+    for original, back in zip(warnings, restored.entries, strict=True):
         assert back.rule_id == original.rule_id
         assert back.line_end == original.line_end
         assert back.page == original.page

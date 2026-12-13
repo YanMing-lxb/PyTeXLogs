@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import pytest
+from _entry_helpers import make_entry
 
-from pytexlogs import hints
 from pytexlogs.config import IgnoreSpec
+from pytexlogs.core import hints
+from pytexlogs.core.hints import RULE_IDS, Hint, _Rule, _rule_id_for_text, hint_for_entry
 from pytexlogs.core.ignore import apply_ignore
-from pytexlogs.core.models import ReportEntry, ToolResultReport
-from pytexlogs.hints import RULE_IDS, Hint, _Rule, _rule_id_for_text, hint_for_entry
+from pytexlogs.core.models import LogEntry, ToolResultReport
 
 
-def _entry(text: str, *, tool_name: str = "pdflatex") -> ReportEntry:
+def _entry(text: str, *, tool_name: str = "pdflatex") -> LogEntry:
     """构造一个最小的报告条目。"""
-    return ReportEntry(level="error", file="main.tex", text=text)
+    return make_entry("error", "main.tex", text=text)
 
 
 def _report(*texts: str) -> ToolResultReport:
@@ -115,7 +116,7 @@ def test_apply_ignore_without_rules_returns_unchanged() -> None:
 
 
 def test_file_pattern_skips_entry_with_missing_file() -> None:
-    entry = ReportEntry(level="warning", file=None, text="Overfull \\hbox")
+    entry = make_entry("warning", None, text="Overfull \\hbox")
     report = ToolResultReport(tool_name="pdflatex", entries=[entry], stats={})
     filtered, counts = apply_ignore([report], [IgnoreSpec(file="*.tex")], language="en")
     assert filtered[0].entries == [entry]
@@ -138,7 +139,7 @@ def test_tool_mismatch_keeps_entry() -> None:
 
 
 def test_entry_rule_id_direct_match_filters() -> None:
-    entry = ReportEntry(level="error", file="main.tex", text="Fatal", rule_id="fatal")
+    entry = make_entry("error", "main.tex", text="Fatal", rule_id="fatal")
     report = ToolResultReport(tool_name="pdflatex", entries=[entry], stats={})
     filtered, counts = apply_ignore([report], [IgnoreSpec(rule="fatal")], language="en")
     assert filtered[0].entries == []

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from pytexlogs.cli.main import _explicit_config_flags, _mentions_option, main
+from pytexlogs.cli._adapters import explicit_config_flags, mentions_option
+from pytexlogs.cli.main import main
 
 _LOG_HEADER = "This is pdfTeX, Version 3.141592653-2.6-1.40.26 (TeX Live 2024)\n"
 
@@ -49,13 +50,13 @@ def test_negative_max_entries_still_rejected(tmp_path, monkeypatch, capsys):
 
 
 def test_explicit_config_flags_normalizes_abbreviations():
-    assert _explicit_config_flags(["--max-e", "4"]) == {"--max-entries"}
-    assert _explicit_config_flags(["--max-entries=4"]) == {"--max-entries"}
-    assert _explicit_config_flags(["--sev", "all"]) == {"--severity"}
-    assert _explicit_config_flags(["--max-r", "x=1"]) == {"--max-rule"}
+    assert explicit_config_flags(["--max-e", "4"]) == {"--max-entries"}
+    assert explicit_config_flags(["--max-entries=4"]) == {"--max-entries"}
+    assert explicit_config_flags(["--sev", "all"]) == {"--severity"}
+    assert explicit_config_flags(["--max-r", "x=1"]) == {"--max-rule"}
     # 多义前缀不作为显式项（argparse 自身会拒绝这种写法）
-    assert _explicit_config_flags(["--max-"]) == set()
-    assert _explicit_config_flags(["-o", "out.txt"]) == set()
+    assert explicit_config_flags(["--max-"]) == set()
+    assert explicit_config_flags(["-o", "out.txt"]) == set()
 
 
 def test_abbreviated_max_entries_beats_config(tmp_path, monkeypatch, capsys):
@@ -105,10 +106,10 @@ def test_negative_max_entries_rejected_in_english(tmp_path, monkeypatch, capsys)
 
 
 def test_mentions_option_accepts_unambiguous_prefix():
-    assert _mentions_option(["--top-b", "5"], "--top-boxes")
-    assert _mentions_option(["--top-boxes=5"], "--top-boxes")
-    assert not _mentions_option(["--"], "--top-boxes")
-    assert not _mentions_option(["--max-e", "4"], "--top-boxes")
+    assert mentions_option(["--top-b", "5"], "--top-boxes")
+    assert mentions_option(["--top-boxes=5"], "--top-boxes")
+    assert not mentions_option(["--"], "--top-boxes")
+    assert not mentions_option(["--max-e", "4"], "--top-boxes")
 
 
 def test_top_boxes_hint_for_abbreviated_flag(tmp_path, monkeypatch, capsys):

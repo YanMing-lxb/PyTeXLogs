@@ -3,14 +3,11 @@
 覆盖：
 - A1-① 配置加载入口进入顶层公共 API（Config/ConfigError/IgnoreSpec/load_config）；
 - A3-① format_footer(language=...) 临时覆盖语言且不污染上下文；
-- B1   编辑器跳行模板扩展 + 无文件信息条目跳过（不再打开 unknown.tex）；
 - B2   cwd 回退明示 + 纯日志目录识别；
 - B3   目录模式提示其它 job 的未解析日志；
 - B5   --top-boxes 在默认 severity 下给出提示；
 - B6   diff --fail-on-regression help 与实际行为一致。
 """
-
-from types import SimpleNamespace
 
 import pytest
 
@@ -18,14 +15,14 @@ from pytexlogs import (
     Config,
     ConfigError,
     IgnoreSpec,
-    LogEntry,
-    LogLevel,
     format_footer,
     load_config,
     set_summary_language,
 )
-from pytexlogs.cli.args import _apply_editor_template, build_parser
-from pytexlogs.cli.main import _open_entries, _other_job_logs, _subparser_for, main
+from pytexlogs.cli._adapters import subparser_for
+from pytexlogs.cli.args import build_parser
+from pytexlogs.cli.main import main
+from pytexlogs.core.paths import other_job_logs
 
 _CLEAN_LOG = (
     "This is pdfTeX, Version 3.141592653-2.6-1.40.26 (TeX Live 2024) "
@@ -94,47 +91,6 @@ def test_format_footer_restores_injected_translate_fn() -> None:
         set_summary_language("zh")
 
 
-# ---------------------------------------------------------------- B1 编辑器跳转
-
-
-@pytest.mark.parametrize(
-    ("tokens", "expected_tail"),
-    [
-        (["code"], ["--goto", "a.tex:12"]),
-        (["C:/Apps/vscode/code.CMD", "--wait"], ["--goto", "a.tex:12"]),
-        (["cursor.exe"], ["--goto", "a.tex:12"]),
-        (["subl"], ["a.tex:12"]),
-        (["sublime_text.exe"], ["a.tex:12"]),
-        (["nvim"], ["+12", "a.tex"]),
-        (["gvim.exe"], ["+12", "a.tex"]),
-        (["vim"], ["+12", "a.tex"]),
-        (["emacsclient"], ["+12", "a.tex"]),
-        (["notepad++.exe"], ["-n12", "a.tex"]),
-        (["notepad"], ["a.tex"]),
-    ],
-)
-def test_editor_line_jump_templates(tokens: list[str], expected_tail: list[str]) -> None:
-    assert _apply_editor_template(tokens, "a.tex", 12)[-len(expected_tail) :] == expected_tail
-
-
-def test_editor_custom_template_still_wins() -> None:
-    args = _apply_editor_template(["myedit", "%f", "%l"], "a.tex", 12)
-    assert args == ["myedit", "a.tex", "12"]
-
-
-def test_open_entries_skips_missing_file_and_reports(capsys: pytest.CaptureFixture[str]) -> None:
-    entries_info = [
-        (LogEntry(LogLevel.ERROR, "", 0, "no file info"), "compile", "pdflatex", ""),
-        (LogEntry(LogLevel.ERROR, "a.tex", 5, "real error"), "compile", "pdflatex", ""),
-    ]
-    args = SimpleNamespace(editor="custom:myedit %f %l", dry_run=True, open_all=False, lang="zh")
-    _open_entries(entries_info, args)
-    err = capsys.readouterr().err
-    assert "unknown.tex" not in err
-    assert "1 条 ERROR 缺少文件信息" in err
-    assert "[dry-run open] $ myedit a.tex 5" in err
-
-
 # ---------------------------------------------------------------- B2 cwd 回退
 
 
@@ -178,8 +134,8 @@ def test_other_job_logs_helper(tmp_path) -> None:
     (tmp_path / "main.log").write_text(_CLEAN_LOG, encoding="utf-8")
     (tmp_path / "appendix.log").write_text(_CLEAN_LOG, encoding="utf-8")
     (tmp_path / "empty.log").write_bytes(b"")
-    assert _other_job_logs(tmp_path, "main") == ["appendix"]
-    assert _other_job_logs(tmp_path, "appendix") == ["main"]
+    assert other_job_logs(tmp_path, "main") == ["appendix"]
+    assert other_job_logs(tmp_path, "appendix") == ["main"]
 
 
 def test_directory_mode_notifies_other_jobs(tmp_path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -231,7 +187,7 @@ def test_top_boxes_no_hint_when_not_requested(tmp_path, capsys: pytest.CaptureFi
 
 def test_diff_fail_on_regression_help_matches_behavior() -> None:
     parser = build_parser()
-    diff_parser = _subparser_for(parser, "diff")
+    diff_parser = subparser_for(parser, "diff")
     assert diff_parser is not None
     help_text = diff_parser.format_help()
     assert "构建结局退化" in help_text

@@ -1,6 +1,5 @@
 """Task 6: CLI 端到端测试（覆盖 check/summary/export 子命令 + TR-6.1~6.5）。"""
 
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -27,7 +26,7 @@ class TestVersionHelp:
 
     def test_version(self):
         """B1/TR-6.1: --version stdout 与 version.py 中的版本号一致，exitcode=0。"""
-        from pytexlogs import version as _version
+        from pytexlogs.base import version as _version
 
         r = _run_cli("--version")
         assert r.returncode == 0, f"stderr={r.stderr}"
@@ -63,66 +62,13 @@ class TestSummarySubcommand:
         assert r.returncode == 0, f"summary 不应因 error 修改 exitcode。stdout={r.stdout}\nstderr={r.stderr}"
 
 
-class TestExportSubcommand:
-    """B5: export SARIF 行为。"""
-
-    def test_export_sarif(self, tmp_path: Path):
-        """B5/TR-6.5: export --format sarif 写到 out.sarif，json.load 通过且含关键键。"""
-        out_file = tmp_path / "out.sarif"
-        r = _run_cli(
-            "export",
-            "--format",
-            "sarif",
-            str(_FIXTURES_DIR),
-            "--output",
-            str(out_file),
-        )
-        if not out_file.exists():
-            # fallback: 直接用 sample.log 位置参数
-            r2 = _run_cli(
-                "export",
-                "--format",
-                "sarif",
-                str(_SAMPLE_LOG),
-                "--output",
-                str(out_file),
-            )
-            r = r2
-        assert out_file.exists(), f"out.sarif 未生成。stdout={r.stdout}\nstderr={r.stderr}"
-        data = json.loads(out_file.read_text(encoding="utf-8"))
-        assert "$schema" in data
-        runs = data.get("runs") or []
-        assert len(runs) >= 1, "SARIF runs 列表为空"
-        driver = runs[0].get("tool", {}).get("driver", {})
-        assert driver.get("name") == "pytexlogs", f"driver.name={driver.get('name')!r}"
-
-
 class TestDemoRemoved:
-    """B6: demo 已从用户 CLI 移除，仅保留库内 integration_demo。"""
+    """B6: demo 已从用户 CLI 移除。"""
 
     def test_demo_not_exposed(self):
         r = _run_cli("demo")
         assert r.returncode == 2
         assert "invalid choice" in r.stderr
-
-
-class TestEditorOpen:
-    """B7/TR-6.5: --open --dry-run 编辑器模板替换。"""
-
-    def test_open_dry_run_custom_editor(self):
-        """B7/TR-6.5: custom 模板 + dry-run → stderr 含 [dry-run open] + code --goto 替换后的命令。"""
-        r = _run_cli(
-            "check",
-            str(_SAMPLE_LOG),
-            "--open",
-            "--editor",
-            "custom:code --goto %f:%l",
-            "--dry-run",
-        )
-        assert "[dry-run open]" in r.stderr, f"未打印 dry-run 标记：stderr={r.stderr!r}"
-        assert "code --goto" in r.stderr, f"模板未生效：stderr={r.stderr!r}"
-        # 应有文件:行号 的替换结果
-        assert ":" in r.stderr and any(c.isdigit() for c in r.stderr), r.stderr
 
 
 class TestNoRichGuarantee:

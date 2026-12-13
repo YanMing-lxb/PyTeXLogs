@@ -6,11 +6,11 @@ from pytexlogs import (
     LogEntry,
     LogLevel,
     ToolResult,
-    aggregate_stats,
     filter_severity,
     parse_log_file,
     parse_log_text,
 )
+from pytexlogs.core.stats import aggregate_stats
 
 _FIXTURE_DIR = Path(__file__).parent / "fixtures"
 

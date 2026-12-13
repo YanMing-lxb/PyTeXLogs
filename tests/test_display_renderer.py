@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 import pytest
+from _entry_helpers import make_entry
 
 from pytexlogs.core.models import (
     LogEntry,
     LogLevel,
     ParsedLog,
-    ReportEntry,
+    ReferencesReport,
     ToolResultReport,
 )
 from pytexlogs.display.model import LineKind
@@ -97,12 +98,12 @@ def test_english_summary_title() -> None:
     assert not any("错误汇总" in title for title in titles)
 
 
-def test_normalizes_report_entry_and_report() -> None:
-    entry = ReportEntry(level="error", file="main.tex", line=5, text="Undefined control sequence")
+def test_normalizes_log_entry_and_report() -> None:
+    entry = make_entry("error", "main.tex", 5, "Undefined control sequence")
     report = ToolResultReport(
         tool_name="bibtex",
         category="bibliography",
-        entries=[ReportEntry(level="warning", file="main.bib", line=2, text="Missing field")],
+        entries=[make_entry("warning", "main.bib", 2, "Missing field")],
     )
 
     single = render_summary(entry, show_footer=False)
@@ -115,21 +116,25 @@ def test_normalizes_report_entry_and_report() -> None:
     assert mixed.counts["total"] == 4
 
 
-def test_refs_block_renders_added_removed_total_and_top() -> None:
+def test_refs_block_renders_count_summary() -> None:
+    refs = ReferencesReport(
+        tracked=True,
+        mode="bibtex",
+        total=2,
+        added_count=1,
+        removed_count=1,
+        unchanged_count=1,
+    )
     summary = render_summary(
         [_error_log()],
-        ref_added_keys=["cite.a"],
-        ref_removed_keys=["cite.b"],
-        ref_total=2,
-        ref_unchanged=1,
-        ref_key_counts={"cite.a": 3},
+        refs=refs,
         show_footer=False,
     )
     ref_lines = [line.plain for line in summary.lines if line.kind is LineKind.REFS]
+    assert any("共 2 篇" in line for line in ref_lines)
     assert any("新增 1" in line for line in ref_lines)
     assert any("移除 1" in line for line in ref_lines)
-    assert any("共 2 篇" in line for line in ref_lines)
-    assert any("次引用" in line for line in ref_lines)
+    assert any("未变动 1 篇" in line for line in ref_lines)
 
 
 def test_info_hidden_without_show_info() -> None:

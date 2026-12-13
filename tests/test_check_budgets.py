@@ -66,7 +66,7 @@ def test_max_non_error_can_come_from_config(tmp_path: Path) -> None:
 def test_max_rule_falls_back_when_entry_lacks_rule_id() -> None:
     from types import SimpleNamespace
 
-    from pytexlogs.cli.main import _budget_violations
+    from pytexlogs.core.budget import evaluate_budget
     from pytexlogs.core.models import LogEntry
 
     entry = LogEntry(
@@ -75,12 +75,16 @@ def test_max_rule_falls_back_when_entry_lacks_rule_id() -> None:
         line=1,
         text="Overfull \\hbox (3.0pt too wide) in paragraph at lines 1--2",
     )
-    messages = _budget_violations(
+    violations = evaluate_budget(
         [SimpleNamespace(entries=[entry], warnings=[])],
-        max_warnings=None,
         max_rule_specs=["overfull_hbox=0"],
     )
-    assert messages and "overfull_hbox" in messages[0]
+    assert len(violations) == 1
+    violation = violations[0]
+    assert violation.kind == "rule"
+    assert violation.rule == "overfull_hbox"
+    assert violation.actual == 1
+    assert violation.limit == 0
 
 
 def test_max_rule_invalid_spec_is_usage_error(tmp_path: Path) -> None:

@@ -11,7 +11,6 @@ from pytexlogs import (
     LogEntry,
     LogLevel,
     ParsedLog,
-    aggregate_stats,
     format_summary_plain,
     parse_log_file,
     print_summary,
@@ -20,8 +19,9 @@ from pytexlogs import (
     write_report,
 )
 from pytexlogs.core.logkind import plan_default_steps, sniff_bib_tool, sniff_index_tool
-from pytexlogs.core.models import BaseLogParser, ReportEntry, ToolResultReport
-from pytexlogs.core.reftracker import RefChangeTracker
+from pytexlogs.core.models import BaseLogParser, ToolResultReport
+from pytexlogs.core.refs import RefChangeTracker
+from pytexlogs.core.stats import aggregate_stats
 from pytexlogs.parsers.bibtex import BibtexParser
 from pytexlogs.parsers.latex import LatexLogParser
 
@@ -174,7 +174,7 @@ def test_print_summary_accepts_report_objects() -> None:
     report = ToolResultReport(
         tool_name="custom",
         category="external",
-        entries=[ReportEntry(level="error", file="a.tex", line=1, text="boom")],
+        entries=[LogEntry(level=LogLevel.ERROR, file="a.tex", line=1, text="boom")],
     )
     summary = print_summary(report, use_logger=False, sink="plain")
 
@@ -187,7 +187,7 @@ def test_json_serializes_enum_level_as_value() -> None:
     report = ToolResultReport(
         tool_name="custom",
         category="compile",
-        entries=[ReportEntry(level=LogLevel.ERROR, file="a.tex", line=1, text="x")],  # type: ignore[arg-type]
+        entries=[LogEntry(level=LogLevel.ERROR, file="a.tex", line=1, text="x")],
     )
 
     payload = json.loads(to_json([report]))

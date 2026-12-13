@@ -1,7 +1,6 @@
 """直接调用 CLI 入口函数的冒烟测试（不经过子进程，便于统计覆盖率）。"""
 
 import io
-import json
 import sys
 from pathlib import Path
 
@@ -35,14 +34,8 @@ def test_b():
 def test_top_level_help_only_advertises_global_options():
     c, o, _e = _R(["--help"])
     assert c == 0
-    for hidden in ("[--format", "[--severity", "[--open", "[--width", "[--baseline"):
+    for hidden in ("[--format", "[--severity", "[--width", "[--baseline"):
         assert hidden not in o
-
-
-def test_export_rejects_editor_options():
-    c, _o, e = _R(["export", str(_S), "--open"])
-    assert c == 2
-    assert "unrecognized arguments" in e
 
 
 def test_c():
@@ -65,19 +58,6 @@ def test_f():
     assert c in (0, 2)
 
 
-def test_g():
-    c, o, e = _R(["export", "--format", "csv", str(_S)])
-    assert c == 0 and "file,line,level" in o[:120]
-
-
-def test_h():
-    c, o, e = _R(["export", "--format", "sarif", str(_S)])
-    assert c == 0
-    d = json.loads(o)
-    assert "$schema" in d
-    assert d["runs"][0]["tool"]["driver"]["name"] == "pytexlogs"
-
-
 def test_i():
     c, _o, _e = _R(["demo"])
     assert c == 2
@@ -87,11 +67,6 @@ def test_explain_rejects_irrelevant_output_options():
     c, _o, e = _R(["explain", "Missing character", "--format", "json"])
     assert c == 2
     assert "unrecognized arguments" in e
-
-
-def test_j():
-    c, o, e = _R(["check", str(_S), "--open", "--editor", "custom:code --goto %f:%l", "--dry-run"])
-    assert "[dry-run open]" in e and "code --goto" in e
 
 
 def test_cli_severity_info_shows_info_and_prompt_groups(tmp_path):

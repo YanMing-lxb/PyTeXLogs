@@ -6,6 +6,10 @@ import tempfile
 
 import pytest
 
+# tests/ 是包（带 ``__init__.py``），pytest 只把仓库根加入 sys.path；
+# 测试内部辅助模块（``_entry_helpers`` 等）需要 tests/ 本身可被解析。
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 assert "pytexmk" not in sys.modules, "pytexmk must NOT be imported in PyTeXLogs tests"
 
 

@@ -1,31 +1,28 @@
 """2026-11-22 审计修复的定向回归测试。
 
-覆盖：过滤统计重算、参考文献摘要长键、.blg 自动识别、asymptote/minted
-发现、biber 实例缓存、ParsedLog JSON、日志配置、编辑器跳转与报告扁平化。
+覆盖：过滤统计重算、.blg 自动识别、asymptote/minted
+发现、biber 实例缓存、ParsedLog JSON、日志配置。
 """
 
 from __future__ import annotations
 
-import importlib
-import io
 import json
 import logging
 from pathlib import Path
 
 import pytest
 
-from pytexlogs import filter_by_level, parse_log_file, run_pipeline, to_json
-from pytexlogs.cli.args import _apply_editor_template, _detect_editor, _flatten_entries
+from pytexlogs import parse_log_file, run_pipeline, to_json
+from pytexlogs.cli.bootstrap import configure_logging
 from pytexlogs.core.models import (
     LogEntry,
     LogLevel,
     ParsedLog,
-    ParsedPipelineReport,
     ToolResult,
-    ToolResultReport,
     ToolResultStats,
 )
 from pytexlogs.core.registry import LogParserRegistry
+from pytexlogs.exporters.json import filter_by_level
 from pytexlogs.parsers.biber import BiberParser
 from pytexlogs.parsers.bibtex import BibtexParser
 from pytexlogs.parsers.latex import LatexLogParser
@@ -99,22 +96,6 @@ def test_parsed_log_json_and_filter_support() -> None:
     assert filtered.stats["info"] == 0
 
 
-def test_long_reference_keys_do_not_break_summary() -> None:
-    out = io.StringIO()
-    # 这些长度组合会让 markup/plain 两套换行算法产生不同行数；修复后必须稳定输出。
-    from pytexlogs.display import print_summary
-
-    print_summary(
-        [ParsedLog()],
-        use_logger=False,
-        ref_added_keys=["k" * 21, "k" * 5, "k" * 41, "k" * 121],
-        ref_total=4,
-        stream=out,
-    )
-
-    assert out.getvalue()
-
-
 def test_biber_blg_auto_detected_by_single_file_api() -> None:
     fixture = _FIXTURES / "real_miktex" / "biber_case_mismatch.blg"
     parsed = parse_log_file(fixture)
@@ -185,7 +166,6 @@ def test_latex_nag_and_biblatex_specialized_branches_reachable() -> None:
 
 
 def test_cli_logging_idempotent_and_reaches_engine(monkeypatch: pytest.MonkeyPatch) -> None:
-    module = importlib.import_module("pytexlogs.cli.main")
     root = logging.getLogger("pytexlogs")
     child = logging.getLogger("pytexlogs.cli")
 
@@ -195,7 +175,7 @@ def test_cli_logging_idempotent_and_reaches_engine(monkeypatch: pytest.MonkeyPat
         root.handlers.clear()
         monkeypatch.delenv("PYTEXLOGS_DEBUG", raising=False)
         for _ in range(3):
-            module._configure_logging()
+            configure_logging()
 
         assert len(root.handlers) == 1
         assert len(child.handlers) == 0
@@ -203,58 +183,11 @@ def test_cli_logging_idempotent_and_reaches_engine(monkeypatch: pytest.MonkeyPat
         assert logging.getLogger("pytexlogs.core.engine").getEffectiveLevel() == logging.WARNING
 
         monkeypatch.setenv("PYTEXLOGS_DEBUG", "1")
-        module._configure_logging()
+        configure_logging()
         assert logging.getLogger("pytexlogs.core.engine").getEffectiveLevel() == logging.DEBUG
     finally:
         root.handlers[:] = old_handlers
         root.setLevel(old_level)
-
-
-def test_windows_vscode_cmd_keeps_goto() -> None:
-    assert _detect_editor("code --wait") == ["code", "--wait"]
-    args = _apply_editor_template(["C:/Applications/vscode/code.CMD", "--wait"], "a.tex", 12)
-    assert args[-2:] == ["--goto", "a.tex:12"]
-
-
-def test_flatten_entries_supports_pipeline_report() -> None:
-    entry = LogEntry(LogLevel.ERROR, "a.tex", 1, "boom")
-    report = ParsedPipelineReport(
-        tool_results=[
-            ToolResultReport(
-                tool_name="pdflatex",
-                category="compile",
-                entries=[entry],
-                stats={"entries_count": 1},
-            )
-        ]
-    )
-
-    entries, _ = _flatten_entries(report)
-    assert entries[0][0].text == "boom"
-    assert entries[0][1] == "compile"
-    assert entries[0][2] == "pdflatex"
-
-
-def test_demo_prints_single_summary(monkeypatch: pytest.MonkeyPatch) -> None:
-    from pytexlogs import integration_demo
-
-    output = io.StringIO()
-    monkeypatch.setattr("sys.stdout", output)
-    integration_demo.run_demo()
-
-    assert output.getvalue().count("错误汇总") == 1
-    assert output.getvalue().count("警告汇总") == 1
-
-
-def test_csv_can_skip_hint_computation() -> None:
-    from pytexlogs import to_csv
-
-    entry = LogEntry(LogLevel.ERROR, "a.tex", 1, "Undefined control sequence.")
-    parsed = ParsedLog(entries=[entry], tool_name="pdflatex", category="compile")
-
-    header, row = to_csv(parsed, include_hints=False).splitlines()
-    assert header == "file,line,level,category,tool,text,hint,source_path,rule_id"
-    assert row.split(",")[6] == ""
 
 
 def test_register_uses_parser_class_metadata() -> None:

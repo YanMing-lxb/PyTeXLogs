@@ -7,7 +7,7 @@
 
 import pytest
 
-from pytexlogs.hints import _RULES, _hint_for_text_raw, _normalize, hint_for_text
+from pytexlogs.core.hints import _RULES, _hint_for_text_raw, _normalize, hint_for_text
 
 #: 规则 id 的固定顺序。新增规则只能追加；调整顺序必须同时改这里并说明原因。
 RULE_ORDER = (

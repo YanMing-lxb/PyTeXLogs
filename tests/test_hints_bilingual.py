@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from pytexlogs.hints import _LOG_HINT_EN, collect_hints, hint_for_text
+from pytexlogs.core.hints import _LOG_HINT_EN, collect_hints, hint_for_text
 
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 

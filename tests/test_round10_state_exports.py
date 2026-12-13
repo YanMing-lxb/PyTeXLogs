@@ -2,9 +2,9 @@
 
 覆盖四类已确认缺陷：
 1. ``ProjectStateStore`` 读到未来版本（如 v4）文件时，``_mutate`` 不得把空骨架
-   写回磁盘，从而覆盖 ``pytexmk.build`` 等其它命名空间；
+   写回磁盘，从而覆盖其它写入者的命名空间；
 2. ``filter_by_level`` 的 list 分支必须过滤 ``ParsedLog``（此前原样透传）；
-3. ``ToolResultReport.from_parsed_log`` 保留 parser 的整日志 stats，并与
+3. 折叠 helper 保留 parser 的整日志 stats，并与
    目录 pipeline 的 stats 键集合一致；
 4. ``recompute_stats`` 同时兼容英文与旧中文的未定义引用/文献前缀。
 """
@@ -22,16 +22,15 @@ from pytexlogs import (
     ToolResultReport,
     parse_log_file,
     run_pipeline,
-    to_csv,
     to_json,
 )
 from pytexlogs.core.stats import recompute_stats
 
-#: 未来版本状态文件：v4 + pytexmk.build + 一个本库不认识的顶层键。
+#: 未来版本状态文件：v4 + 一个调用方命名空间 + 一个本库不认识的顶层键。
 _V4_STATE = {
     "schema_version": 4,
     "timestamp": "2030-01-01T00:00:00+00:00",
-    "pytexmk": {"build": {"fingerprint": "sha256:abc", "round": 3}},
+    "caller": {"build": {"fingerprint": "sha256:abc", "round": 3}},
     "future_tool": {"payload": [1, 2, 3]},
 }
 
@@ -77,7 +76,7 @@ def _parsed_with_two_levels() -> ParsedLog:
 
 
 def test_incompatible_state_file_is_never_overwritten(tmp_path: Path) -> None:
-    """v4 文件：update_refs/clear 都必须返回 False，且文件字节完全不变。"""
+    """v4 文件：update_refs/remove_namespace 都必须返回 False，且文件字节完全不变。"""
     path = tmp_path / PROJECT_STATE_FILENAME
     path.write_text(json.dumps(_V4_STATE, ensure_ascii=False), encoding="utf-8")
     before = path.read_bytes()
@@ -86,8 +85,8 @@ def test_incompatible_state_file_is_never_overwritten(tmp_path: Path) -> None:
     assert store.update_refs(keys=["new-key"]) is False
     assert path.read_bytes() == before, "版本不兼容时不得写盘覆盖原文件"
 
-    # prune=True 路径（clear 会删除空的 pytexmk 命名空间）同样不得 unlink。
-    assert store.clear() is False
+    # 删除调用方命名空间的路径同样不得 unlink 原文件。
+    assert store.remove_namespace("caller") is False
     assert path.read_bytes() == before, "版本不兼容时不得删除原文件"
 
     # 读取侧行为不变：仍按空骨架返回，但原文件保留。
@@ -102,7 +101,7 @@ def test_v3_state_still_writes_and_merges(tmp_path: Path) -> None:
         json.dumps(
             {
                 "schema_version": 3,
-                "pytexmk": {"build": {"round": 2}},
+                "caller": {"build": {"round": 2}},
                 "other_tool": {"x": 1},
             }
         ),
@@ -113,7 +112,7 @@ def test_v3_state_still_writes_and_merges(tmp_path: Path) -> None:
     assert store.update_refs(keys=["k1"]) is True
 
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["pytexmk"]["build"]["round"] == 2
+    assert data["caller"]["build"]["round"] == 2
     assert data["other_tool"]["x"] == 1
     assert data["pytexlogs"]["refs"]["keys"] == ["k1"]
 
@@ -139,15 +138,6 @@ def test_to_json_list_parsed_log_filters_and_recomputes() -> None:
     assert stats["pages_output"] == 3
 
 
-def test_to_csv_list_parsed_log_filters_rows() -> None:
-    """``to_csv([parsed], min_level=ERROR)`` 只输出表头 + 1 条错误行。"""
-    lines = to_csv([_parsed_with_two_levels()], min_level=LogLevel.ERROR, include_hints=False).splitlines()
-
-    assert len(lines) == 2, "列表 ParsedLog 没有被等级过滤"
-    assert lines[0].split(",")[:3] == ["file", "line", "level"]
-    assert lines[1].split(",")[2] == "error"
-
-
 # ------------------------------------------------- 任务 3：stats 契约统一
 
 
@@ -156,7 +146,7 @@ def test_single_file_and_pipeline_stats_keys_match(tmp_path: Path) -> None:
     log_path = tmp_path / "main.log"
     log_path.write_text(_SAMPLE_LOG, encoding="utf-8")
 
-    single = ToolResultReport.from_parsed_log(parse_log_file(log_path))
+    single = ToolResultReport._from_parsed_log(parse_log_file(log_path))
 
     report = run_pipeline(jobname="main", auxdir=tmp_path, print_terminal=False)
     assert report.tool_results, "目录模式没有产出任何工具报告"

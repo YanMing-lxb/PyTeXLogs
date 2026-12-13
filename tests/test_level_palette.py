@@ -47,3 +47,19 @@ def test_symbol_markup_carries_no_hex_color() -> None:
     """markup 只允许命名色 / dim，不再出现旧十六进制主题色。"""
     for meta in LEVEL_DISPLAY.values():
         assert "#" not in meta.symbol_markup, meta.symbol_markup
+
+
+def test_theme_key_maps_main_levels_only() -> None:
+    """主题键只覆盖 error/warning/info；其余等级无 MK 主题键，回退内置色值。"""
+    assert LEVEL_DISPLAY["error"].theme_key == "error"
+    assert LEVEL_DISPLAY["warning"].theme_key == "warning"
+    assert LEVEL_DISPLAY["info"].theme_key == "info"
+    for level in ("typesetting", "font", "graphic", "page"):
+        assert LEVEL_DISPLAY[level].theme_key is None
+
+
+def test_builtin_color_fallback_preserved() -> None:
+    """主题键之外，title_style / symbol_markup 仍保留可独立渲染的内置色值。"""
+    assert "red" in LEVEL_DISPLAY["error"].title_style
+    assert "yellow" in LEVEL_DISPLAY["warning"].title_style
+    assert "blue" in LEVEL_DISPLAY["info"].title_style

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pytexlogs import run_pipeline
 from pytexlogs.core.report import dict_to_report
-from pytexlogs.exporters.json_exporter import report_to_dict
+from pytexlogs.exporters.json import report_to_dict
 
 
 def test_report_write_success_is_public(tmp_path: Path) -> None:

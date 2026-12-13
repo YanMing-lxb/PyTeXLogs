@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from pytexlogs import LatexLogParser, parse_log_text
-from pytexlogs.hints import hint_for_entry
+from pytexlogs.core.hints import hint_for_entry
 
 _SAMPLE = Path(__file__).parent / "fixtures" / "sample.log"
 

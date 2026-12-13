@@ -1,7 +1,4 @@
-"""`pytexlogs.exporters` 惰性导出的契约测试.
-
-CLI 每次只用一种输出格式，不应当为 json 导出把 csv / sarif 一起导入。
-"""
+"""`pytexlogs.exporters` 惰性导出的契约测试."""
 
 from __future__ import annotations
 
@@ -41,11 +38,10 @@ def test_import_exporters_does_not_load_concrete_exporters() -> None:
 def test_lazy_attribute_loads_only_needed_module() -> None:
     modules = _run(
         "import json, sys\n"
-        "from pytexlogs.exporters import to_csv\n"
+        "from pytexlogs.exporters import to_json\n"
         "print(json.dumps(sorted(m for m in sys.modules if m.startswith('pytexlogs.exporters'))))"
     )
-    assert "pytexlogs.exporters.csv_exporter" in modules
-    assert "pytexlogs.exporters.sarif_exporter" not in modules
+    assert "pytexlogs.exporters.json" in modules
 
 
 def test_exports_dir_and_all() -> None:

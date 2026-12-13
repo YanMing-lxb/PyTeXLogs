@@ -3,7 +3,7 @@
 0.5 的 CLI 先把 ``ToolResultReport`` 转成 ``ToolResult``，再在导出时转回 dict，
 同一份数据被抄了三次；这里锁定收敛后的三件事：
 
-1. ``_collect_from_paths`` 返回的就是报告模型，不再有 ``ToolResult`` 中间层；
+1. ``collect_from_paths`` 返回的就是报告模型，不再有 ``ToolResult`` 中间层；
 2. ``--format json`` 的对外形状保持不变（``results`` / 条目字段 / ``stats``），
    唯一的差异是 ``raw_text`` 不再随 CLI 导出（文件模式下它会把整份日志再抄一遍）；
 3. ``--baseline`` 的路径不存在时给出可读报错（而不是 FileNotFoundError 冒到顶层）。
@@ -45,21 +45,21 @@ def project(tmp_path: Path) -> Path:
 
 
 def test_collect_returns_report_models(project: Path) -> None:
-    """``_collect_from_paths`` 的返回类型必须是报告模型（无 ToolResult 中间层）。"""
-    from pytexlogs.cli.main import _collect_from_paths
+    """``collect_from_paths`` 的返回类型必须是报告模型（无 ToolResult 中间层）。"""
+    from pytexlogs.cli._pipeline import collect_from_paths
 
     class _Args:
         recursive = False
         jobname = None
         root_file = None
 
-    results = _collect_from_paths([str(project / "main.log")], _Args())
+    results = collect_from_paths([str(project / "main.log")], _Args())
     assert results, "没有收集到任何结果"
     assert all(isinstance(r, ToolResultReport) for r in results)
 
 
 def test_from_parsed_log_is_single_conversion_point() -> None:
-    """运行时模型 → 报告模型只在 ``ToolResultReport.from_parsed_log`` 里做。"""
+    """ParsedLog → 报告模型只在内部折叠 helper 里做。"""
     parsed = ParsedLog(
         entries=[
             LogEntry(level=LogLevel.ERROR, file="main.tex", line=5, text="! Undefined control sequence."),
@@ -69,8 +69,8 @@ def test_from_parsed_log_is_single_conversion_point() -> None:
         category="compile",
         importance="low",
     )
-    report = ToolResultReport.from_parsed_log(parsed)
-    assert [e.level for e in report.entries] == ["error", "warning"]
+    report = ToolResultReport._from_parsed_log(parsed)
+    assert [e.level for e in report.entries] == [LogLevel.ERROR, LogLevel.WARNING]
     assert report.importance == "high"  # 有 error 就必须是 high
     # stats 现在由 recompute_stats 统一补齐（等级键 + *_count），这里只锁定
     # 与条目集合直接相关的关键字段，不锁定完整键集合。
@@ -104,6 +104,7 @@ def test_cli_json_shape_is_stable(project: Path) -> None:
     }, "CLI JSON 的字段名变了（raw_text 已从 CLI 导出中移除）"
     assert tr["tool_name"] == "latex"  # 由解析器给出，而不是文件后缀
     assert tr["stats"]["entries_count"] == len(tr["entries"])
+    entry = tr["entries"][0]
     assert {
         "level",
         "file",
@@ -113,10 +114,12 @@ def test_cli_json_shape_is_stable(project: Path) -> None:
         "rule_id",
         "line_end",
         "page",
-        "metrics",
         "context",
-    } == set(tr["entries"][0])
-    assert tr["entries"][0]["level"] == "error"
+    } <= set(entry)
+    # metrics 为 None 时省略该键；存在时必须是 dict。
+    if "metrics" in entry:
+        assert isinstance(entry["metrics"], dict)
+    assert entry["level"] == "error"
 
 
 def test_cli_baseline_missing_file_is_readable(project: Path) -> None:

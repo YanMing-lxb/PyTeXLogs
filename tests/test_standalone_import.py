@@ -30,8 +30,6 @@ def test_all_required_symbols_present():
         "LogParserSpec",
         "print_summary",
         "render_summary",
-        "format_editor_jumps",
-        "log_editor_jumps",
         "run_pipeline",
         "LATEX_LOG_HINTS",
         "BIBTEX_ERROR_HINTS",
@@ -41,7 +39,6 @@ def test_all_required_symbols_present():
         "IMPORTANCE_LABEL",
         "load_report",
         "write_report",
-        "run_demo",
     ]
     for sym in symbols:
         assert hasattr(pytexlogs, sym), f"Missing symbol: {sym}"
@@ -57,29 +54,12 @@ def test_latex_parser_basic_functional():
     assert parsed.entries[0].level == LogLevel.ERROR
 
 
-def test_format_editor_jumps_smoke():
-    from pytexlogs import LatexLogParser, format_editor_jumps
-
-    parsed = LatexLogParser(quiet=True).parse_lines(
-        [r"chapters/intro.tex:7: LaTeX Error: Something's wrong--perhaps a missing \item."]
-    )
-    jumps = format_editor_jumps(parsed.entries)
-    assert isinstance(jumps, list)
-    assert len(jumps) >= 1
-    found = False
-    for j in jumps:
-        if "chapters/intro.tex:7" in j or "intro.tex:7" in j:
-            found = True
-            break
-    assert found, f"Expected 'chapters/intro.tex:7' in jumps, got: {jumps}"
-
-
 def test_run_pipeline_smoke():
     from pytexlogs import print_summary, run_pipeline
 
     report = run_pipeline(
         print_terminal=False,
-        pytexmk_version="0.1.0",
+        caller_version="0.1.0",
         ref_tracker_translate_fn=None,
     )
     assert report is not None
