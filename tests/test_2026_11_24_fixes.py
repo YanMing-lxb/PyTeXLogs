@@ -5,6 +5,7 @@ from io import StringIO
 from pytexlogs import format_summary_plain, hint_for_text, print_summary
 from pytexlogs.core.models import LogEntry, LogLevel, ParsedLog
 from pytexlogs.parsers.makeindex import MakeindexParser
+from pytexlogs.parsers.nomencl import NomenclParser
 
 _BIB_WARNING = 'Warning--I didn\'t find a database entry for "AboulKhail.Erişen_2303"'
 
@@ -90,3 +91,51 @@ def test_latin1_log_is_not_replaced_with_replacement_chars(tmp_path) -> None:
     text = read_log_text(log)
     assert "Eri" in text
     assert "\ufffd" not in text
+
+
+def test_latin1_word_is_not_decoded_as_gb18030_cjk() -> None:
+    """``Bj\\xf6rk`` 不能被 GB18030 抢先解成 ``Bj鰎k``。"""
+    from pytexlogs.utils.encoding import decode_log_bytes
+
+    text = decode_log_bytes(b"Bj\xf6rk")
+    assert text == "Björk"
+    assert not any("\u3400" <= ch <= "\u9fff" for ch in text)
+
+
+def test_latin1_superscript_is_not_decoded_as_cjk() -> None:
+    from pytexlogs.utils.encoding import decode_log_bytes
+
+    text = decode_log_bytes(b"Eri\xb3en")
+    assert "\ufffd" not in text
+    assert not any("\u3400" <= ch <= "\u9fff" for ch in text)
+    assert "\xb3" in text
+
+
+def test_gb18030_chinese_log_still_decodes() -> None:
+    from pytexlogs.utils.encoding import decode_log_bytes
+
+    raw = "中文日志：编译失败".encode("gbk")
+    assert decode_log_bytes(raw) == "中文日志：编译失败"
+    assert decode_log_bytes("中文 log".encode("gbk")) == "中文 log"
+
+
+def test_explicit_encoding_overrides_auto_detection(monkeypatch) -> None:
+    from pytexlogs.utils.encoding import decode_log_bytes
+
+    raw = "中文".encode("gbk")
+    assert decode_log_bytes(raw, encoding="latin-1") == "ÖÐÎÄ"
+
+    monkeypatch.setenv("PYTEXLOGS_ENCODING", "latin-1")
+    assert decode_log_bytes(raw) == "ÖÐÎÄ"
+
+
+def test_nomencl_unknown_specifier_is_warning_like_makeindex() -> None:
+    """同一段 nomencl.ist 版本不匹配文本，两个解析器必须给出一致的等级。"""
+    text = "** Input style error (file = nomencl.ist, line = 41):\n   -- Unknown specifier lethead_prefix\n"
+    makeindex = MakeindexParser(root_file="main.idx").parse(text)
+    nomencl = NomenclParser(root_file="main.nlo").parse(text)
+
+    assert [e.level for e in makeindex.entries] == [LogLevel.WARNING]
+    assert [e.level for e in nomencl.entries] == [LogLevel.WARNING]
+    assert "Unknown specifier lethead_prefix" in nomencl.entries[0].text
+    assert not [e for e in nomencl.entries if e.level is LogLevel.ERROR]

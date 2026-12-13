@@ -9,6 +9,7 @@ from .index_patterns import (
     miktex_entries_re,
     miktex_style_error_brief_re,
     miktex_style_error_re,
+    style_error_level,
     warning_dash_re,
     warning_line_re,
 )
@@ -68,6 +69,10 @@ class NomenclParser(BaseLogParser):
                     detail = line[2:].strip()
                     if detail:
                         self._pending_style_error.text = f"{self._pending_style_error.text}：{detail}"
+                    # 具体的 ``Unknown specifier`` 只出现在续行；等到续行才知道
+                    # 这是版本不匹配（见 index_patterns.style_error_level），就地降级。
+                    if style_error_level(detail) is LogLevel.WARNING:
+                        self._pending_style_error.level = LogLevel.WARNING
                     self._pending_style_error = None
                     continue
                 self._pending_style_error = None
@@ -81,7 +86,7 @@ class NomenclParser(BaseLogParser):
             if m:
                 self._style_errors += 1
                 entry = LogEntry(
-                    level=LogLevel.ERROR,
+                    level=style_error_level(m.group(1)),
                     file=m.group(2).strip() or file_ref,
                     line=int(m.group(3)),
                     text=m.group(1).strip(),
@@ -95,7 +100,7 @@ class NomenclParser(BaseLogParser):
                 self._style_errors += 1
                 self.build_log.append(
                     LogEntry(
-                        level=LogLevel.ERROR,
+                        level=style_error_level(m.group(1)),
                         file=file_ref,
                         line=1,
                         text=m.group(1).strip(),

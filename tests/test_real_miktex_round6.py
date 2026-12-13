@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from pytexlogs.core.hints import hint_for_entry, hint_for_text
+from pytexlogs.core.models import LogLevel
 from pytexlogs.parsers.biber import BiberParser
 from pytexlogs.parsers.latex import LatexLogParser
 
@@ -232,6 +233,7 @@ def test_l1_lualatex_fontspec_not_found() -> None:
     spec_entries = [e for e in parsed.entries if "Package fontspec Error" in e.text]
     assert len(spec_entries) == 3
     for entry in spec_entries:
+        assert entry.file == "main.tex"
         hint = hint_for_entry(entry, tool_name="lualatex")
         assert hint is not None
         assert hint.rule_id == "fontspec_font_not_found"
@@ -344,6 +346,9 @@ def test_biber_chain_pass1_blg_final_state_transition() -> None:
     pass1_rules = _rules(pass1.entries, "pdflatex")
     assert "missing_bbl" in pass1_rules
     assert "undefined_citation" in pass1_rules
+    for entry in pass1.entries:
+        if entry.level is LogLevel.WARNING:
+            assert entry.file == "main.tex", entry
 
     blg = BiberParser(root_file="main.tex").parse(_read("biber_chain.blg"))
     blg_rules = [

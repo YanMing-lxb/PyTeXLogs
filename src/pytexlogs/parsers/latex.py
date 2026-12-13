@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.models import BaseLogParser, LogEntry, LogLevel, ParsedLog
+from ..core.paths import is_absolute_any
 from ..core.rule_ids import structural_rule_id
 
 __all__ = [
@@ -110,6 +111,11 @@ _STACK_FILE_HINT_RE = re.compile(rf"\.(?:{_STACK_FILE_SUFFIX})\b")
 _STACK_FILE_TAIL_RE = re.compile(rf"\.(?:{_STACK_FILE_SUFFIX})$", re.IGNORECASE)
 
 pages_output_re = re.compile(r"Output written on .*\((\d+) page")
+
+#: shipout 页面标记：``[1]`` / ``[]`` / ``[1{...pdftex.map}]``。它记录页码和
+#: 字体映射，不是上一条 warning/info 的正文；单独成行时必须先收尾当前条目。
+#: 只匹配**整行**标记，避免误伤正文里以 ``[1]`` 开头的引用编号。
+_page_marker_re = re.compile(r"^\[\d*(?:\{[^\]\n]*\})?\]$")
 
 class_warning_info_re = re.compile(r"^Class (\S+) Warning:\s+(.*?)(?: +on input line (\d+))?\.?$")
 package_warning_info_re = re.compile(r"^Package (\S+) Warning:\s+(.*?)(?: +on input line (\d+))?\.?$")
@@ -629,6 +635,15 @@ class LatexLogParser(BaseLogParser):
                 self._parse_file_stack(line)
                 return
 
+            # shipout 页面标记（``[1{...pdftex.map}]`` / ``[2]`` / ``[]``）不是
+            # 上一条 warning/info 的正文：先收尾当前条目，标记本身不入条目文本。
+            if _page_marker_re.match(line):
+                if self.current_result and self.current_result.get("type") is not None:
+                    self._flush_current()
+                self.search_empty_line = False
+                self.inside_error = False
+                return
+
             is_new_entry_start = _entry_start_matches(line)
             bad_box = self._match_bad_box(line)
             self._pending_bad_box = bad_box
@@ -1028,13 +1043,14 @@ class LatexLogParser(BaseLogParser):
 
     @classmethod
     def _is_stack_line(cls, line: str) -> bool:
-        """纯文件栈行：单独的 ``)`` / ``(``，或以 ``(`` 开头的栈项路径。
+        """纯文件栈行：只含括号的行，或以 ``(`` 开头的栈项路径。
 
         续行前缀 ``(ctex) mode.`` / ``(biblatex) main`` 虽以括号开头，但不是文件
-        栈项：仅当分组内容是路径形态时才判为栈行。
+        栈项：仅当分组内容是路径形态时才判为栈行。``))`` / ``) )`` 这类连续闭合
+        也是纯栈行，不能当成上一条 warning 的续行吞进 ``text``。
         """
         stripped = line.strip()
-        if stripped in (")", "("):
+        if stripped and set(stripped) <= {"(", ")"}:
             return True
         m = file_stack_open_re.match(line)
         return bool(m and cls._stack_path_is_file(m.group(1)))
@@ -1047,11 +1063,36 @@ class LatexLogParser(BaseLogParser):
         前缀不含本行自己的开括号，但前缀里的路径 token 全部是文件，说明它们都是
         文件栈括号；而普通文本行里的孤立 ``)`` 前缀要么没有 ``(``，要么夹带非
         路径 token，因此不会被误判为弹栈。
+
+        ``))`` 这种一行只有闭括号的写法没有路径 token，但前缀去掉空白后只剩
+        ``)``，同样可以安全地视为“继续弹栈”，否则第二个 ``)`` 会被丢掉，后面的
+        文件归属会整体错位。
         """
+        if not prefix.strip(" \t)"):
+            return True
         if "(" not in prefix:
             return False
         tokens = prefix.replace("(", " ").replace(")", " ").split()
         return bool(tokens) and all(cls._stack_path_is_file(token) for token in tokens)
+
+    @classmethod
+    def _stack_prefix_ends_with_path(cls, prefix: str) -> bool:
+        """判断行尾 ``)`` 前是否是一个路径形态 token。
+
+        真实 MiKTeX 日志会在读取宏包文件时穿插 luaotfload 输出，例如
+        ``luaotfload | db : ... /luaotfload-names.luc.gz)``；这个 ``)`` 是文件栈
+        闭合，但前缀既不以 ``(`` 开头、也不是纯路径 token 列表。只在行尾、且
+        最后一个 token 像文件路径时弹栈，避免把普通文本里的 ``)`` 误当成闭合。
+        """
+        tail = prefix.rstrip()
+        if not tail:
+            return False
+        token = tail.rsplit(None, 1)[-1]
+        if "://" in token:
+            return False
+        if "/" not in token and "\\" not in token:
+            return False
+        return bool(re.search(r"\.[A-Za-z0-9]{1,6}$", token))
 
     def _parse_file_stack(self, line: str) -> None:
         # 绝大多数日志行没有文件栈括号；先做一次 O(1) 字符检查，避免逐字符循环。
@@ -1081,7 +1122,10 @@ class LatexLogParser(BaseLogParser):
                 if self.nested > 0:
                     self.nested -= 1
                 elif self.file_stack and (
-                    not line[:i].strip() or opens_on_line > 0 or self._stack_prefix_is_paths(line[:i])
+                    not line[:i].strip()
+                    or opens_on_line > 0
+                    or self._stack_prefix_is_paths(line[:i])
+                    or (not line[i + 1 :].strip() and self._stack_prefix_ends_with_path(line[:i]))
                 ):
                     self.file_stack.pop()
                     opens_on_line = max(opens_on_line - 1, 0)
@@ -1098,7 +1142,14 @@ class LatexLogParser(BaseLogParser):
         # 用 os.path.normpath 而不是 Path.resolve()：前者只做字符串规范化（无系统调用），
         # 后者在 Windows 上会为每个路径触发 nt._getfinalpathname / readlink 解析符号链接，
         # 真实日志上占约 19 ms。这里只用于错误归属展示，不需要真实路径解析。
-        resolved = os.path.normpath(os.path.join(str(root_dir), current_path))
+        #
+        # 日志可能来自另一类系统（Windows 构建的日志在 Linux 上解析）：栈里的
+        # ``C:/...`` 在本机不是绝对路径，直接 join 会拼出 ``/aux/C:/...`` 这种
+        # 混合路径。另一种约定下的绝对路径保持原样，只做展示用规范化。
+        if not os.path.isabs(current_path) and is_absolute_any(current_path):
+            resolved = current_path
+        else:
+            resolved = os.path.normpath(os.path.join(str(root_dir), current_path))
 
         self._resolved_paths[current_path] = resolved
         return resolved

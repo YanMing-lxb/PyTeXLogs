@@ -8,6 +8,8 @@
   hints 同时识别新旧两种文案。
 """
 
+from pathlib import Path
+
 from pytexlogs import LatexLogParser
 from pytexlogs.core.hints import hint_for_text
 from pytexlogs.core.models import LogLevel
@@ -42,6 +44,58 @@ def test_plain_text_stray_close_does_not_pop_stack() -> None:
     """普通文本里的孤立 ``)``（前缀无 ``(`` 或含非路径 token）不得弹栈。"""
     parser = LatexLogParser(root_file="main.tex")
     parser.parse("(./chapter.tex\nSome text with ) closing\nLaTeX Warning: something )\n")
+
+    assert parser.file_stack == ["./chapter.tex"]
+
+
+def test_stack_pops_double_close_line() -> None:
+    """``))`` 连续闭合行不能被当成上一条文字，两行栈都要弹掉。"""
+    parser = LatexLogParser(root_file="main.tex")
+    parsed = parser.parse("(./main.tex\n(./a.sty\n(./b.sty\n))\n! Undefined control sequence.\nl.1 \\foo\n")
+
+    assert parser.file_stack == ["./main.tex"]
+    errors = [e for e in parsed.entries if e.level == LogLevel.ERROR]
+    assert len(errors) == 1
+    assert errors[0].file == "main.tex"
+
+
+def test_double_close_after_warning_not_appended() -> None:
+    """warning 后续行的 ``))`` 必须结束 warning，而不是拼进 text。"""
+    parser = LatexLogParser(root_file="main.tex")
+    parsed = parser.parse(
+        "(./main.tex\n(./a.sty\nLaTeX Warning: Foo bar.\n))\n! Undefined control sequence.\nl.1 \\foo\n"
+    )
+
+    warnings = [e for e in parsed.entries if e.level == LogLevel.WARNING]
+    assert len(warnings) == 1
+    assert warnings[0].text == "LaTeX Warning: Foo bar."
+    assert parser.file_stack == []
+    errors = [e for e in parsed.entries if e.level == LogLevel.ERROR]
+    assert len(errors) == 1
+    assert errors[0].file == "main.tex"
+
+
+def test_stack_pops_close_after_path_text() -> None:
+    """真实 MiKTeX 的 luaotfload 路径行尾 ``)`` 是文件栈闭合，不是正文括号。"""
+    parser = LatexLogParser(root_file="main.tex")
+    parsed = parser.parse(
+        "(./main.tex\n"
+        "(./size10.clo\n"
+        "luaotfload | db : Font names database loaded from C:/tex/luaotfload-names.luc.gz)\n"
+        ")\n"
+        "! Undefined control sequence.\n"
+    )
+
+    assert parser.file_stack == []
+    errors = [e for e in parsed.entries if e.level == LogLevel.ERROR]
+    assert len(errors) == 1
+    assert errors[0].file == "main.tex"
+
+
+def test_stack_does_not_pop_for_url_parenthesis() -> None:
+    """行尾 URL 的 ``)`` 不是文件栈闭合，不能误弹。"""
+    parser = LatexLogParser(root_file="main.tex")
+    parser.parse("(./chapter.tex\nSee https://example.com)\n")
 
     assert parser.file_stack == ["./chapter.tex"]
 
@@ -108,3 +162,31 @@ def test_hints_accept_language_neutral_undefined_text() -> None:
     ref_hint = hint_for_text("Undefined reference `sec:intro`", jobname="main")
     assert ref_hint is not None
     assert ref_hint.rule_id == "undefined_reference"
+
+
+# --- 5. shipout 页面标记不污染条目文本 ---------------------------------------
+
+
+def test_page_marker_is_not_appended_to_info_text() -> None:
+    """``[1{...pdftex.map}]`` 是页面标记，不能拼进上一条 font info。"""
+    fixture = Path(__file__).parent / "fixtures" / "latex_real" / "overfull_undefined.log"
+    parsed = LatexLogParser(root_file="main.tex").parse(fixture.read_text(encoding="utf-8"))
+
+    infos = [e for e in parsed.entries if e.level is LogLevel.INFO]
+    assert len(infos) == 1
+    assert infos[0].text == "LaTeX Font Info: Checking defaults for OML/cmm/m/it."
+    assert "[" not in infos[0].text
+    assert "pdftex.map" not in infos[0].text
+
+
+def test_standalone_page_markers_end_pending_entry() -> None:
+    parsed = LatexLogParser(root_file="main.tex").parse(
+        "LaTeX Font Info:    Checking defaults for OML/cmm/m/it on input line 3.\n"
+        "[1]\n"
+        "[2{/usr/share/texmf/fonts/map/pdftex/updmap/pdftex.map}]\n"
+        "[]\n"
+    )
+
+    assert len(parsed.entries) == 1
+    assert parsed.entries[0].level is LogLevel.INFO
+    assert parsed.entries[0].text == "LaTeX Font Info: Checking defaults for OML/cmm/m/it."

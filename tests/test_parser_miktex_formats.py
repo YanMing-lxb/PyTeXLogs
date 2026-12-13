@@ -6,6 +6,7 @@
 解析器在 MiKTeX 上会把全部统计与 style error 静默丢弃（entries=0）。
 """
 
+from pytexlogs import parse_log_file, run_pipeline
 from pytexlogs.core.models import LogLevel
 from pytexlogs.parsers.bibtex import BibtexParser
 from pytexlogs.parsers.glossaries import GlossariesParser
@@ -105,6 +106,26 @@ def test_nomencl_miktex_entries_and_style_errors():
     assert r.stats["nomenclature_entries"] == 95
     assert r.stats["style_errors_count"] == 3
     assert len(r.entries) == 3
+    assert all(e.level is LogLevel.WARNING for e in r.entries)
+    assert not r.errors
+
+
+def test_nomencl_nlg_style_errors_are_warnings(tmp_path):
+    """``.nlg`` 走文件入口时也不能把 nomencl.ist 版本不匹配报成 ERROR。"""
+    log = tmp_path / "main.nlg"
+    log.write_text(MIKTEX_ILG, encoding="utf-8")
+
+    parsed = parse_log_file(log, root_file="main")
+
+    assert parsed.tool_name == "nomencl"
+    assert parsed.errors == []
+    assert len(parsed.warnings) == 3
+
+    (tmp_path / "main.log").write_text("Output written on main.pdf (1 page).\n", encoding="utf-8")
+    report = run_pipeline(jobname="main", auxdir=tmp_path, print_terminal=False)
+    nomencl = next(tool for tool in report.tool_results if tool.tool_name == "nomencl")
+    assert nomencl.by_level(LogLevel.ERROR) == []
+    assert len(nomencl.by_level(LogLevel.WARNING)) == 3
 
 
 def test_nomencl_texlive_format():
