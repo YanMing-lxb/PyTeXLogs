@@ -136,3 +136,12 @@ def test_star_import_exposes_every_all_name():
     for name in pytexlogs.__all__:
         assert getattr(pytexlogs, name, None) is not None, f"__all__ 中的 {name} 无法访问"
         assert name in ns, f"from pytexlogs import * 未带出 {name}"
+
+
+def test_config_subpackage_forwards_fingerprint():
+    """config 子包转发器必须与 loader 的公共名字保持一致。"""
+    from pytexlogs import config as config_pkg
+    from pytexlogs.config.loader import config_fingerprint as loader_fingerprint
+
+    assert "config_fingerprint" in config_pkg.__all__
+    assert config_pkg.config_fingerprint is loader_fingerprint
