@@ -168,6 +168,20 @@ def test_glossaries_normalizes_crlf_and_bom(tmp_path: Path) -> None:
     assert from_file.raw_text == direct.raw_text
 
 
+def test_glossaries_cr_only_keeps_line_boundaries(tmp_path: Path) -> None:
+    """单独 CR 也必须变成换行，不能被删掉后把两条统计粘成一行。"""
+    raw = "\ufeffWarnings issued: 0\r## 3 entries accepted, 0 rejected\r"
+    log_path = tmp_path / "main.glg"
+    log_path.write_bytes(raw.encode("utf-8"))
+
+    direct = GlossariesParser().parse(raw)
+    from_file = GlossariesParser().parse_file(log_path)
+
+    assert direct.raw_text == "Warnings issued: 0\n## 3 entries accepted, 0 rejected\n"
+    assert from_file.raw_text == direct.raw_text
+    assert direct.stats["main_entries"] == 3
+
+
 def test_state_lock_timeout_returns_false_and_warns(tmp_path: Path, monkeypatch, caplog) -> None:
     """锁超时是降级而不是静默：save_cache 返回 False 且留下 warning。"""
     store = ProjectStateStore(tmp_path, "main", lock_timeout=0.01)

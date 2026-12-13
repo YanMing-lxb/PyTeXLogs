@@ -328,10 +328,10 @@ class LatexLogParser(BaseLogParser):
         return self.parse("\n".join(lines), root_file=root_file)
 
     def _normalize_raw_text(self, log_text: str) -> str:
-        """统一去 BOM、CRLF 与单独 CR，供冷解析和缓存命中共用。"""
+        """统一去 BOM、把 CRLF/CR 归一化为 LF，供冷解析和缓存命中共用。"""
         # 调用方直接传文本（captured_outputs / subprocess.stdout）时，文件读取层的
-        # utf-8-sig 兜底不生效，这里在解析前统一去 BOM 与 CRLF，避免首行锚定漏匹配。
-        return log_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "")
+        # utf-8-sig 兜底不生效，这里在解析前统一 BOM 与换行，避免首行锚定漏匹配。
+        return log_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
 
     #: 折行栈项拼接的长度上限。正常路径远小于此，超过说明是脏数据而非折行。
     _WRAPPED_STACK_MAX = 512

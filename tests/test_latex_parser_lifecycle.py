@@ -5,7 +5,7 @@
 - 文件栈行不得被吞进警告续行，嵌套文件归属正确；
 - 含空格路径的文件栈归属完整路径；
 - 截断（无尾 ``!/?``）的缺字形缓冲在 EOF 兜底 flush；
-- 直接传文本的调用边界去 BOM / CRLF；
+- 直接传文本的调用边界归一化 BOM / CRLF / CR-only；
 - 缺 ``.bbl`` 规则允许点号 jobname 与尾随标点。
 """
 
@@ -93,7 +93,7 @@ def test_truncated_missing_glyph_flushed_at_eof() -> None:
     assert hint is not None and hint.rule_id == "missing_glyph"
 
 
-# --- 5. 直接传文本：去 BOM / CRLF -------------------------------------------
+# --- 5. 直接传文本：归一化 BOM / CRLF / CR-only -------------------------------
 
 
 def test_parse_text_strips_bom_and_crlf() -> None:
@@ -101,6 +101,27 @@ def test_parse_text_strips_bom_and_crlf() -> None:
 
     assert len(parsed.entries) == 1
     assert parsed.entries[0].text == "LaTeX Warning: Marginpar on page 1 moved."
+
+
+def test_parse_text_treats_cr_only_as_newline() -> None:
+    """CR-only 日志不能把多行合并成一条；否则两个 warning 会变成一条正文。"""
+    parsed = parse_log_text("LaTeX Warning: first.\rLaTeX Warning: second.\r")
+
+    assert parsed.raw_text == "LaTeX Warning: first.\nLaTeX Warning: second.\n"
+    assert [entry.text for entry in parsed.warnings] == [
+        "LaTeX Warning: first.",
+        "LaTeX Warning: second.",
+    ]
+
+
+def test_parse_file_treats_cr_only_as_newline(tmp_path) -> None:
+    log_path = tmp_path / "main.log"
+    log_path.write_bytes(b"LaTeX Warning: first.\rLaTeX Warning: second.\r")
+
+    parsed = LatexLogParser(root_file="main.tex").parse_file(log_path)
+
+    assert parsed.raw_text == "LaTeX Warning: first.\nLaTeX Warning: second.\n"
+    assert len(parsed.warnings) == 2
 
 
 # --- 6. 缺 .bbl：点号 jobname 与尾随标点 ------------------------------------

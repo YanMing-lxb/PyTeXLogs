@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### 🐛 修复
+
+- 🧷 **CR-only 日志不再被合并成一行**：`LatexLogParser` 与 `GlossariesParser` 的
+  归一化从删除单独 `\r` 改为把它转成 `\n`。此前 `LaTeX Warning: first.\rLaTeX
+  Warning: second.\r` 会被解析成一条 warning；现在保留两行边界，`raw_text` 也统一为
+  LF。
+- 🧪 新增 CR-only 回归：`parse_log_text`、`parse_file` 与 Glossaries 文件读取三条
+  路径都断言行边界与 `raw_text`。
+
 ## v0.6.7 - 2026-12-13
 
 > 💥 **破坏性变更版本**：报告 schema 升至 **4**、模型收敛为单一 `LogEntry`，删除

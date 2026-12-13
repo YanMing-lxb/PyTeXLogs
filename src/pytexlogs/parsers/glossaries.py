@@ -48,8 +48,8 @@ class GlossariesParser(BaseLogParser):
         return "main_entries"
 
     def _normalize_raw_text(self, text: str) -> str:
-        """与 LaTeX parser 对齐：去掉 BOM、CRLF 与单独 CR 后再解析。"""
-        return text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "")
+        """与 LaTeX parser 对齐：去 BOM，并把 CRLF/CR 统一为 LF 后再解析。"""
+        return text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
 
     def parse(self, log_text: str, root_file: str | None = None) -> ParsedLog:
         """解析 Glossaries 输出文本并返回 ParsedLog。"""
