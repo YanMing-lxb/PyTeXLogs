@@ -29,7 +29,7 @@ parse_log_file(path, *, engine=None, root_file=None) -> ParsedLog
 parse_log_text(text, *, engine="pdflatex", root_file=None) -> ParsedLog
 ```
 
-- `engine` 不写时按后缀猜（`.log`→pdflatex，`.blg`→bibtex，`.ilg`→makeindex 等）；遇到 XeLaTeX/LuaLaTeX 日志可显式写 `engine="xelatex"`。
+- `engine` 不写时按后缀选解析器；`.blg` 先嗅探 bibtex/biber、`.ilg` 在 makeindex/xindy 间嗅探，同名 `.bcf` 可作 biber 兜底；`.log` 默认 pdflatex，遇到 XeLaTeX/LuaLaTeX 日志可显式写 `engine="xelatex"`。
 - `root_file` 是主 `.tex` 路径，供建议文案里的 `<主文件>` 占位符替换。
 
 `LogEntry` 字段（`ParsedLog.entries` 的元素；全仓只有这一个条目模型）：
@@ -43,7 +43,7 @@ parse_log_text(text, *, engine="pdflatex", root_file=None) -> ParsedLog
 | `line_end` / `page` / `metrics` / `context` | 可选 | 表格/图表类条目的补充定位 |
 | `error_pos_text` | `str` | `! Undefined control sequence.` 的实际命令片段 |
 
-`ParsedLog` 还带 `tool_name`、`category`、`importance`、`stats`、`raw_text`，以及 `errors()` / `warnings()` / `info()` / `by_level()` 快捷方法。
+`ParsedLog` 还带 `tool_name`、`category`、`importance`、`stats`、`raw_text`，以及 `errors` / `warnings` / `info` 属性（`@property`，返回条目列表）与 `by_level()` 方法。
 
 ```python
 from pytexlogs import LogLevel, filter_severity, parse_log_file
@@ -111,7 +111,7 @@ run_pipeline(
 | `severity_counts` | `{tool: {level: count}}` |
 | `references` | 引用增减计数（`tracked` / `total` / `added_count` / `removed_count` / `unchanged_count`），`include_references=False` 时为空骨架 |
 | `config_ignored` | 被 ignore 规则抑制的条目与原始计数 |
-| `report_write` | `ReportWriteResult`：`attempted` / `path` / `error` |
+| `report_write` | `ReportWriteResult`：`attempted` / `path` / `error` / `ok` |
 
 集成方标准写法（以构建工具为例）：
 
@@ -122,7 +122,7 @@ report = run_pipeline(
     jobname="main",
     auxdir="Auxiliary",
     root_file="main.tex",
-    print_terminal=False,     # 自己排版，避免与 CLI 摘要在终端重复
+    print_terminal=False,     # 不注入 summary_renderer，core 不自行打印摘要
     show_hints=True,
     language="zh",
     summary_width=90,
@@ -131,7 +131,7 @@ report = run_pipeline(
 
 print(report.pipeline.outcome)
 for tool in report.tool_results:
-    for entry in tool.errors():
+    for entry in tool.errors:
         print(tool.tool_name, entry.rule_id, entry.file, entry.line, entry.text)
 ```
 
@@ -252,11 +252,11 @@ set_summary_language(lang, /, *, translate_fn=None) -> None
 - `set_summary_language` 影响**当前上下文**（线程/协程隔离），是 `format_footer()` 不带参数时的语言来源。
 
 ```python
-from pytexlogs import format_footer, format_summary_plain, print_summary, set_summary_language
+from pytexlogs import format_footer, format_summary_plain, render_summary, set_summary_language
 
 set_summary_language("en")
 records = [tool.to_parsed_log(entries=tool.sorted_entries()) for tool in report.tool_results]
-summary = print_summary(records, language="en", show_hints=True, max_entries=5)
+summary = render_summary(records, language="en", show_hints=True, max_entries=5, show_footer=False)
 print(format_summary_plain(summary))
 print(format_footer(has_errors=True, language="en"))
 ```
@@ -295,7 +295,7 @@ level_from_value(value) -> LogLevel
 from pytexlogs import hint_for_entry
 
 for tool in report.tool_results:
-    for entry in tool.errors() + tool.warnings():
+    for entry in tool.errors + tool.warnings:
         hint = hint_for_entry(entry, jobname="main", tool_name=tool.tool_name, language="zh")
         if hint:
             print(entry.text[:60], "->", hint.brief or hint.text, hint.commands)

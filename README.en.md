@@ -54,17 +54,17 @@ uv tool install --python 3.15 pytexlogs
 ### 3.1 Parse a Single Log and Print Summary
 
 ```python
-from pytexlogs import format_summary_plain, parse_log_file, print_summary
+from pytexlogs import format_summary_plain, parse_log_file, render_summary
 
 parsed = parse_log_file("tests/fixtures/sample.log")
 print(f"Errors: {len(parsed.errors)}, Warnings: {len(parsed.warnings)}")
-summary = print_summary([parsed])
-print(format_summary_plain(summary))
+print(format_summary_plain(render_summary([parsed], language="en")))
 ```
 
 Output:
 
 ```
+Errors: 3, Warnings: 0
 =========================== Error Summary · 3 ============================
 +-- [Compilation] · 3 ----------------------------------------------------
     [E] article.cls:5 --> Undefined control sequence.
@@ -73,14 +73,15 @@ Output:
                           produced!
 
 --------------------------------------------------------------------------
-Next: fix the ERRORs above first (locate by file:line), then rebuild; continue
-        only when the PDF looks fine and only typesetting/font warnings remain.
+Next step: Fix the ERROR above first (locate via file:line) and rerun; if
+           only typesetting/font warnings remain and the PDF is fine, you
+           can continue.
 ```
 
 The layout defaults to 74 columns. Pass `width=` (CLI: `--width N`) for narrow
 terminals or embedding hosts; wrapped lines keep a hanging indent aligned with the
-entry text. The embedding host can call `run_pipeline(..., summary_width=80)` or
-`print_summary(..., width=80)`.
+entry text. The embedding host can inject a `summary_renderer` and pass
+`run_pipeline(..., summary_width=80)`, or call `print_summary(..., width=80)` directly.
 
 ### 3.2 CLI One-Liners
 
@@ -309,10 +310,10 @@ print(f"Custom parser produced {len(results[0].warnings)} lint warnings")
 | Capability | `run_pipeline(...)` | `manager.run(...)` / `run_reports(...)` |
 |---|---|---|
 | Use case | Full application/CLI diagnostic flow | Custom orchestration, parse results only |
-| Auto step planning | ✅ (`steps=None` uses artifacts + `captured_outputs`) | ❌ pass `steps` explicitly |
+| Auto step planning | ✅ (`steps=None` uses artifacts + `captured_outputs`) | ✅ (`steps=None` also plans defaults and merges `captured_outputs`) |
 | Reference tracking | ✅ (reads/writes `.aux`/`.bcf`) | ❌ |
 | Ignore rules | ✅ (`ignore_specs` / `ignore_patterns`) | ❌ filter yourself |
-| Terminal summary | ✅ (`print_terminal=False` to disable) | ❌ |
+| Terminal summary | ✅ (inject `summary_renderer`; `print_terminal=False` to disable) | ❌ |
 | Report file | ✅ (`write_report_file=True` to enable) | ❌ |
 | Return value | `ParsedPipelineReport` | `list[ToolResult]` / `list[ToolResultReport]` |
 
@@ -327,7 +328,7 @@ Use `run_pipeline` for "directory to summary/report in one call"; use
 | `show_hints` | `False` | `True` (`--no-hints` disables) |
 | `show_info` | `False` | `True` at `--severity info` and above |
 | `summary_max_entries` | `20` | `10` (`--max-entries` overrides) |
-| Stream | stdout when `print_terminal=True` | stdout (`--output` writes to file) |
+| Stream | When a `summary_renderer` is injected and `print_terminal` is not `False`, the callback writes to stdout (no renderer = no summary) | stdout (`--output` writes to file) |
 | `width` | `None` (74 columns) | `None` (74 columns, `--width` overrides) |
 
 Pass `show_hints=True` for CLI-like hints in library calls; pass
@@ -349,27 +350,27 @@ with `from pytexlogs import ...`:
 | Symbol | Purpose |
 |---|---|
 | `__version__` | Package version string (e.g. `"0.6.7"`) |
-| `parse_log_file(path)` | One-liner to parse a single .log / .blg / .ilg / .xlg etc. (auto-detects parser by extension); an explicit `.bcf` is read by Biber for citekey statistics only and yields no log entries |
-| `parse_log_text(text, engine="pdflatex")` | One-liner to parse a text string (captured_outputs / subprocess.stdout scenarios) |
-| `parse_auxdir(jobname, auxdir, steps, captured_outputs)` | One-liner to scan an entire LaTeX auxiliary directory; `steps=None` appends missing `captured_outputs` keys |
+| `parse_log_file(path)` | One-liner to parse a single .log / .blg / .ilg / .xlg etc. (selects the parser by extension; `.blg` additionally sniffs the header between bibtex/biber and `.ilg` between makeindex/xindy); an explicit `.bcf` is read by Biber for citekey statistics only and yields no log entries |
+| `parse_log_text(text, *, engine="pdflatex")` | One-liner to parse a text string (captured_outputs / subprocess.stdout scenarios) |
+| `parse_auxdir(jobname, auxdir, steps=None, captured_outputs=None, *, root_file=None)` | One-liner to scan an entire LaTeX auxiliary directory; `steps=None` plans defaults and merges missing `captured_outputs` keys |
 | `plan_default_steps(jobname, auxdir)` | Plan parse steps from actual artifacts; detect pdflatex/xelatex/lualatex from the `.log` header |
 | `sniff_tex_engine(path)` | Determine the engine type alone; returns `None` when unrecognized |
 | `sniff_bib_tool(path)` | Decide whether a `.blg` was written by BibTeX or Biber (same-name `.bcf` as fallback) |
 | `sniff_index_tool(path)` | Decide whether an `.ilg` was written by makeindex or xindy |
-| `filter_severity(entries, min_level=WARNING)` | Filter log entries by severity |
-| `run_pipeline(...)` | Full pipeline: discover → parse → references → ignore → aggregate → summarize → report (recommended); explicit arguments override project config; `ignore_specs` matches CLI `[[ignore]]`; `show_hints`/`show_info` control the summary; `write_report_file=True` writes a report; `include_references=False` skips reference tracking and state write-back |
+| `filter_severity(entries, *, min_level=WARNING)` | Filter log entries by severity |
+| `run_pipeline(...)` | Full pipeline: discover → parse → references → ignore → aggregate → summarize → report (recommended); explicit arguments override `options` (project config must be loaded by the caller via `load_config()` + `pipeline_kwargs()`); `ignore_specs` matches CLI `[[ignore]]`; `show_hints`/`show_info` control the summary; `write_report_file=True` writes a report; `include_references=False` skips reference tracking and state write-back |
 | `run_persisted_report(..., *, write_report_file=None, preserve_on_unavailable=True, report_path=None)` | Orchestration entry: parse without writing first, then persist a report only when the log is available; when unavailable and preserving, nothing is written and the old file stays intact; on success it writes atomically and keeps the old file on failure. Other arguments forward by the same names as `run_pipeline`; `report_write.ok` remains the sole success criterion |
 | `hint_for_text(text, ...)` | Produce a `Hint` for a log text line; `None` when no match. Optional `jobname` / `root_file` / `language` / `tool_name` replace command templates and isolate tool scope |
 | `hint_for_entry(entry, ...)` | Produce a `Hint` for a `LogEntry`; prefers the entry's own `rule_id` |
 | `detect_missing_package(text)` | Identify the missing package/class name from log text; `None` when not recognized |
 | `Hint` | One actionable suggestion: `text` / `text_en` / `commands` / `commands_en` / `kind` / `rule_id` / `brief` / `brief_en` |
-| `render_summary(records, ..., width=74)` | Pure renderer: grouping, wrapping, truncation and color markup are computed into a `RenderSummary`; it never prints or touches a console. Plain/markup lines can be asserted directly |
+| `render_summary(records, ..., width=None)` | Pure renderer: grouping, wrapping, truncation and color markup are computed into a `RenderSummary`; it never prints or touches a console; `width=None` resolves to the default 74 columns. Plain/markup lines can be asserted directly |
 | `print_summary(records, *, console=None, policy=AUTO, sink="auto", stream=None, ...)` | Calls `render_summary` and dispatches to a sink (`console` / `plain` / `logger` / `auto`); returns the `RenderSummary`. `show_info=True` includes info/typesetting/font/graphics/page groups, and `show_hints=True` adds error/warning hints; `hint_style="brief"/"full"` controls the one-line or full version; `show_footer=False` removes the unified footer; `width` overrides the 74-column default |
 | `format_summary_plain(summary)` / `format_summary_markup(summary)` / `format_summary_ansi(summary, *, color=True, console=None)` | Join all summary lines into plain text / a rich markup source string / an ANSI-colored string; falls back to plain text when `color=False` or rich is unavailable. When `console` is injected, lines are printed directly through that console and the color policy is decided by the caller's console (the library no longer applies `NO_COLOR`/`FORCE_COLOR`/TTY detection); an empty string is returned |
 | `ColorPolicy` / `build_default_console(policy, *, width=None, file=None)` | Color policy enum (`AUTO` / `ALWAYS` / `NEVER`); builds a Console sink on demand from policy + env + TTY, falling back to plain text when rich is missing; no module-global cache |
 | `format_footer(has_errors=False, *, language=None)` | Return the unified "next step" footer text; `has_errors=True` prompts to fix ERRORs first; `language="zh"/"en"` overrides the language for this call only (context not polluted), `None` keeps the current context |
 | `format_diagnostic_notice(report, *, language=None)` / `render_diagnostic_notice(report, *, language=None)` | Shared construction of unavailable/incomplete-diagnostic, parse-failure-step and build-outcome notices: the former returns a list of strings, the latter a list of `RenderLine`; empty when diagnostics are available |
-| `set_summary_language(lang, translate_fn=None)` | Set the summary language for the current context (zh/en) or a custom translation function; isolated across threads/tasks |
+| `set_summary_language(lang, /, *, translate_fn=None)` | Set the summary language for the current context (zh/en) or a custom translation function; isolated across threads/tasks |
 | `load_config(explicit=None, *, no_config=False, cwd=None, lang="zh")` | Discover and load `pytexlogs.toml` / `[tool.pytexlogs]`, returning a `Config` (`ignore` as an `IgnoreSpec` tuple, directly usable as `run_pipeline(ignore_specs=...)`); invalid config raises `ConfigError`; `lang` only affects error/warning message language. `Config` also exposes `ignore_specs`, `pipeline_kwargs()` (maps `ignore/lang/width/max_entries`; unset keys are omitted) and `unsupported_fields()` |
 | `find_config_file(cwd=None)` | Discover the config file up the parent chain (stops at `.git`, excludes `pyproject.toml` without `[tool.pytexlogs]`); returns `None` when not found |
 | `config_fingerprint(path)` | Pure-stat cache fingerprint `(path string, st_mtime_ns, st_size)`; `("", 0, 0)` for `None` / missing / stat failure; the cache table and its lifecycle are owned by the caller |
@@ -391,7 +392,7 @@ with `from pytexlogs import ...`:
 | `ParsedPipelineReport` | `run_pipeline` return value: aggregated report + metadata; `report_write` exposes the write result; `grouped_by_tool()` / `iter_entries()` (yields `(ToolResultReport, LogEntry)`) / `sorted_entries()` / `entries_by_level(level)` provide standard entry views; `is_available` / `is_complete` delegate to metadata |
 | `ParsedLog` | Single parser result for one parse |
 | `ToolResult` | Single tool parse result (returned by Manager.run / parse_auxdir) |
-| `ToolResultReport` | Report-layer tool result (JSON-friendly levels); `ToolResultReport.from_parsed_log(parsed)` / `from_tool_result(result)` are the conversion entries, `ToolResult.to_report()` is equivalent; `to_parsed_log(entries=...)` restores losslessly; `entries_by_level(level)` / `sorted_entries()` provide standard entry views; multi-job results carry `jobname` / `auxdir` / `outcome` / `fls_file` |
+| `ToolResultReport` | Report-layer tool result; entries use the same `LogEntry` model (`LogLevel` enums, projected to strings only for JSON); constructed internally by the pipeline via private `_from_parsed_log` / `_from_tool_result` folding (no public `from_*` conversion helpers); `to_parsed_log(entries=...)` restores losslessly; `entries_by_level(level)` / `sorted_entries()` provide standard entry views; multi-job results carry `jobname` / `auxdir` / `outcome` / `fls_file` |
 | `PipelineMeta` | Pipeline metadata: `outcome` / `outcome_detail` / `step_status` / `failed_steps` / `fls_file` / `fls_missing_*` / `log_available` / `diagnostics_complete` / `parse_failures` / `references_tracked`; derived accessors `is_available` / `is_complete` / `parse_failure_steps()` / `parse_failures_text()` |
 | `ToolResultStats` | Counter structure for a single ToolResult |
 | `LogEntry` | Single log entry: level / file / line / text / error_pos_text; optional rule_id / line_end / page / metrics / context (bad-box metrics and error-frame context) |
@@ -404,7 +405,7 @@ with `from pytexlogs import ...`:
 | `RefChangeTracker` | Reference citation change tracker |
 | `load_report(path)` | Restore `ParsedPipelineReport` from JSON (older versions / old shapes are rejected) |
 | `write_report(report, path)` | Write `ParsedPipelineReport` to JSON |
-| `to_json(obj, include_hints=True, language=None)` | Structured export: JSON string; top-level `hints` carries file/line/tool/kind/text/text_en/commands/rule_id; `include_hints=False` keeps the old payload. Optional `language`: Chinese by default; `language="en"` renders the hint `text` in English (falls back to Chinese when missing), while both `text`/`text_en` fields are kept |
+| `to_json(obj, *, min_level=None, include_hints=True, language=None)` | Structured export: JSON string; top-level `hints` carries file/line/tool/kind/text/text_en/commands/rule_id; `include_hints=False` keeps the old payload; `min_level` drops entries below the threshold. Optional `language`: Chinese by default; `language="en"` renders the hint `text` in English (falls back to Chinese when missing), while both `text`/`text_en` fields are kept |
 
 ### 4. Constants / Hint Dictionaries (Human-facing)
 

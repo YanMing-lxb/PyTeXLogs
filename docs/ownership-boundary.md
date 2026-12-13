@@ -1,12 +1,14 @@
 # 职责边界与测试契约分析（pytexlogs / pytexmk）
 
-> 配套 [`refactor-plan.md`](./refactor-plan.md)。结论基于重构后当前代码（`1242 passed / 7 skipped`）逐项核对。
+> 配套 [`refactor-plan.md`](./refactor-plan.md)。结论基于重构前 0.6.6 时期代码（`1242 passed / 7 skipped`）逐项核对。
 > 目的：划清哪些能力属于库（pytexlogs）、哪些属于上层应用；解释"测试与 monkeypatch 契约"到底绑住了什么，
 > 以及后续按新边界拆分时测试应当怎么改——**测试可以重写，不构成保留旧布局的理由**。
 >
 > **后续状态（0.6.7）**：§2 描述的 `cli/main.py` 上帝模块与私有 helper 已在 0.6.7 的分层重组中拆分/归位，
-> 该节作为当时的边界分析存档；§3 列出的上层应用本地重复 helper 仍属调用方 follow-up，尚未删除。0.6.7 起库侧不再认识
-> 调用方包名，状态存储只暴露通用命名空间方法。
+> 该节作为当时的边界分析存档；§4 的测试耦合清单同样是重构前实测，0.6.7 已把 CLI 测试切到入口 /
+> `core` seam，下列私有符号 import 与 `sys.modules` 补丁已不存在。§3 列出的上层应用本地重复 helper
+> 仍属调用方 follow-up，尚未删除。0.6.7 起库侧不再认识调用方包名，状态存储只暴露通用命名空间方法；
+> §6 所述拆分已完成。
 
 ## 1. 判定原则
 
@@ -20,9 +22,9 @@
 
 一条硬判据：**同一段逻辑如果脱离命令行、被另一个程序（MK 或别的调用方）复用也成立，它就属于 core；只有绑住 argv、终端退出码或某套版式的部分才留在 cli/。**
 
-## 2. 当前 `cli/main.py` 函数归类
+## 2. 重构前 `cli/main.py` 函数归类（0.6.6 存档）
 
-`main.py` 现约 1023 行，20 个函数/类。按上面的判据分三类：
+`main.py` 当时约 1023 行，20 个函数/类。按上面的判据分三类：
 
 ### 2.1 属于领域，应提升到 `core/`（现在被困在 CLI 里）
 
@@ -70,7 +72,7 @@ MK `core/reporting/diagnostics.py` 里仍有一批本地 helper，库侧已有�
 
 **MK 应保留**：`LogSummary` 视图结构、放行/失败决策、Markdown 表格与面板版式、编译编排循环、watch、产物 hash 基线。这些是应用策略，不是日志解析领域知识。
 
-## 4. "破坏测试与 monkeypatch 契约"具体指什么
+## 4. "破坏测试与 monkeypatch 契约"具体指什么（重构前实测）
 
 上一轮 P4 没有把 CLI 按命令拆成独立模块，给出的理由是"会破坏测试与 monkeypatch 契约"。这里的"契约"**不是外部用户契约，而是仓库自测对当前内部布局的耦合**。实测分三层：
 
@@ -123,4 +125,6 @@ MK `core/reporting/diagnostics.py` 里仍有一批本地 helper，库侧已有�
 3. **测试改造**：先补齐 core 单测，再把 CLI 测试切到入口 seam，最后清理旧的私有符号 import 与模块补丁。
 4. **MK follow-up**：删 §3 表内本地重复 helper，改调 logs 公共入口；console 经 `print_summary(console=...)` 显式注入，库内不保留全局 setter。
 
-> 本轮（P1–P5）未做上述提升与拆分；CLI 命令体与共享 helper 仍在 `main.py`。这是有意的节奏控制：先砍副产品、合并模型、定型契约，边界提升与测试改造作为下一轮独立 follow-up。
+> 上述提升、CLI 拆分与测试改造已在 0.6.7 完成（`core/budget.py` / `core/paths.py` / `core/fls.py`、
+> `cli/commands/*`、`tests/` 改为走入口与 core seam）；遗留的只有 §3 所列 MK 本地重复 helper
+> 的调用方 follow-up，库侧不再为它保留专用入口。

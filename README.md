@@ -54,17 +54,17 @@ uv tool install --python 3.15 pytexlogs
 ### 3.1 解析单个日志并打印摘要
 
 ```python
-from pytexlogs import format_summary_plain, parse_log_file, print_summary
+from pytexlogs import format_summary_plain, parse_log_file, render_summary
 
 parsed = parse_log_file("tests/fixtures/sample.log")
 print(f"错误 {len(parsed.errors)} 条，警告 {len(parsed.warnings)} 条")
-summary = print_summary([parsed])
-print(format_summary_plain(summary))
+print(format_summary_plain(render_summary([parsed])))
 ```
 
 输出：
 
 ```
+错误 3 条，警告 0 条
 ============================== 错误汇总 · 3 ==============================
 +-- [一般编译] · 3 -------------------------------------------------------
     [E] article.cls:5 --> Undefined control sequence.
@@ -80,8 +80,8 @@ print(format_summary_plain(summary))
 版式默认固定 74 列；窄终端或嵌入宿主工具时可传 `width=`（CLI 用 `--width`）覆盖，
 折行续行会与首行正文起始列对齐。缩进统一为 0/4/8 三档：分组标题与分隔线在 0 列，
 条目/参考文献键/统计行在 4 列，`↳` hint 与 `$` 命令在 8 列；页脚是独立块，
-由一条分隔线加 `下一步：` 引出。嵌入的上层工具可直接调用
-`run_pipeline(..., summary_width=80)` 或 `print_summary(..., width=80)`。
+由一条分隔线加 `下一步：` 引出。嵌入的上层工具可注入 `summary_renderer` 并传
+`run_pipeline(..., summary_width=80)`，或直接调用 `print_summary(..., width=80)`。
 
 ### 3.2 CLI 一行使用
 
@@ -304,10 +304,10 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | 能力 | `run_pipeline(...)` | `manager.run(...)` / `run_reports(...)` |
 |---|---|---|
 | 适用场景 | 应用/CLI 的完整诊断流程 | 自定义调度、只想要解析结果 |
-| 自动规划 steps | ✅（`steps=None` 时按产物 + `captured_outputs`） | ❌ 需显式传 `steps` |
+| 自动规划 steps | ✅（`steps=None` 时按产物 + `captured_outputs`） | ✅（`steps=None` 时同样走默认规划并并入 `captured_outputs`） |
 | 引用变更跟踪 | ✅（读写 `.aux`/`.bcf`） | ❌ |
 | ignore 规则 | ✅（`ignore_specs` / `ignore_patterns`） | ❌ 调用方自行过滤 |
-| 终端摘要 | ✅（`print_terminal=False` 可关） | ❌ |
+| 终端摘要 | ✅（注入 `summary_renderer`；`print_terminal=False` 可关） | ❌ |
 | 报告文件 | ✅（`write_report_file=True`） | ❌ |
 | 返回值 | `ParsedPipelineReport` | `list[ToolResult]` / `list[ToolResultReport]` |
 
@@ -321,7 +321,7 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `show_hints` | `False` | `True`（`--no-hints` 关闭） |
 | `show_info` | `False` | `--severity info` 及以上时 `True` |
 | `summary_max_entries` | `20` | `10`（`--max-entries` 覆盖） |
-| 输出流 | `print_terminal=True` 时 stdout | stdout（`--output` 可落盘） |
+| 输出流 | 注入 `summary_renderer` 且 `print_terminal` 非 `False` 时由回调写 stdout（不注入则无摘要） | stdout（`--output` 可落盘） |
 | `width` | `None`（74 列） | `None`（74 列，`--width` 覆盖） |
 
 库调用若希望和 CLI 一样看到 hints，显式传 `show_hints=True`；不想打印摘要时传
@@ -341,27 +341,27 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | 符号 | 用途 |
 |---|---|
 | `__version__` | 包版本号字符串（如 `"0.6.7"`） |
-| `parse_log_file(path)` | 一行解析单个 .log / .blg / .ilg / .xlg 等文件（按后缀自动猜 parser）；`.bcf` 显式传入时由 Biber 提取 citekey 统计，不产生日志条目 |
-| `parse_log_text(text, engine="pdflatex")` | 一行解析字符串（captured_outputs / subprocess.stdout 场景） |
-| `parse_auxdir(jobname, auxdir, steps, captured_outputs)` | 一行扫描整个 LaTeX 辅助目录；`steps=None` 时自动并入 `captured_outputs` 的 key |
+| `parse_log_file(path)` | 一行解析单个 .log / .blg / .ilg / .xlg 等文件（按后缀选 parser；`.blg` 额外看头部在 bibtex/biber、`.ilg` 在 makeindex/xindy 间嗅探）；`.bcf` 显式传入时由 Biber 提取 citekey 统计，不产生日志条目 |
+| `parse_log_text(text, *, engine="pdflatex")` | 一行解析字符串（captured_outputs / subprocess.stdout 场景） |
+| `parse_auxdir(jobname, auxdir, steps=None, captured_outputs=None, *, root_file=None)` | 一行扫描整个 LaTeX 辅助目录；`steps=None` 时自动规划并并入 `captured_outputs` 的 key |
 | `plan_default_steps(jobname, auxdir)` | 按实际产物规划解析步骤，并从 `.log` 头部识别 pdflatex/xelatex/lualatex |
 | `sniff_tex_engine(log_path)` | 单独判断引擎类型，认不出返回 `None` |
 | `sniff_bib_tool(path)` | 判断 `.blg` 来自 BibTeX 还是 Biber（辅以同名 `.bcf` 兜底） |
 | `sniff_index_tool(path)` | 判断 `.ilg` 来自 makeindex 还是 xindy |
-| `filter_severity(entries, min_level=WARNING)` | 按严重度裁剪日志条目 |
-| `run_pipeline(...)` | 完整 pipeline：发现→解析→引用→ignore→汇总→摘要→报告一体化（推荐）；显式参数覆盖项目配置；`ignore_specs` 与 CLI `[[ignore]]` 同语义；`show_hints`/`show_info` 控制摘要；`write_report_file=True` 写报告；`include_references=False` 跳过引用跟踪和状态回写 |
+| `filter_severity(entries, *, min_level=WARNING)` | 按严重度裁剪日志条目 |
+| `run_pipeline(...)` | 完整 pipeline：发现→解析→引用→ignore→汇总→摘要→报告一体化（推荐）；显式参数覆盖 `options`（项目配置需调用方 `load_config()` 后经 `pipeline_kwargs()` 传入）；`ignore_specs` 与 CLI `[[ignore]]` 同语义；`show_hints`/`show_info` 控制摘要；`write_report_file=True` 写报告；`include_references=False` 跳过引用跟踪和状态回写 |
 | `run_persisted_report(..., *, write_report_file=None, preserve_on_unavailable=True, report_path=None)` | 编排型入口：先不落盘解析，再按日志可用性决定是否写报告；不可用且保留旧报告时不落盘、旧文件原样保留，可用时原子写盘、失败留旧文件。其余参数与 `run_pipeline` 同名透传；`report_write.ok` 仍是唯一成功判据 |
 | `hint_for_text(text, ...)` | 按一条日志文本给出 `Hint`；无匹配返回 `None`。可传 `jobname` / `root_file` / `language` / `tool_name` 替换命令模板与隔离工具作用域 |
 | `hint_for_entry(entry, ...)` | 对 `LogEntry` 给出 `Hint`；优先采用条目自带的 `rule_id` |
 | `detect_missing_package(text)` | 从日志文本中识别缺失的宏包/文档类名；识别不到返回 `None` |
 | `Hint` | 一条可执行建议：`text` / `text_en` / `commands` / `commands_en` / `kind` / `rule_id` / `brief` / `brief_en` |
-| `render_summary(records, ..., width=74)` | 纯渲染器：分组、折行、截断、配色标记全部算成 `RenderSummary`，不打印、不碰控制台；可直接逐行断言 `plain` / `markup` |
+| `render_summary(records, ..., width=None)` | 纯渲染器：分组、折行、截断、配色标记全部算成 `RenderSummary`，不打印、不碰控制台；`width=None` 解析为默认 74 列；可直接逐行断言 `plain` / `markup` |
 | `print_summary(records, *, console=None, policy=AUTO, sink="auto", stream=None, ...)` | 调 `render_summary` 后选 sink 落地（`console` / `plain` / `logger` / `auto`），返回 `RenderSummary`；`show_info=True` 时含信息级与排版等弱提示，`show_hints=True` 时含错误/警告汇总与可执行建议；`hint_style="brief"/"full"` 控制一行版或完整版；`show_footer=False` 可关闭统一页脚；`width` 可覆盖默认 74 列 |
 | `format_summary_plain(summary)` / `format_summary_markup(summary)` / `format_summary_ansi(summary, *, color=True, console=None)` | 把 `RenderSummary` 全部行拼接成纯文本 / rich markup 源串 / 带 ANSI 转义色的字符串；`color=False` 或 rich 不可用时退回纯文本；注入 `console` 时行直接交由该 console 输出，颜色策略由调用方 console 决定（库不再套用 `NO_COLOR`/`FORCE_COLOR`/TTY 探测），此时返回空串 |
 | `ColorPolicy` / `build_default_console(policy, *, width=None, file=None)` | 颜色策略枚举（`AUTO` / `ALWAYS` / `NEVER`）；按策略 + 环境变量 + TTY 当场创建 Console sink，rich 缺失回退纯文本；不缓存全局 |
 | `format_footer(has_errors=False, *, language=None)` | 返回统一「下一步」页脚文案；`has_errors=True` 时提示先修 ERROR；`language="zh"/"en"` 仅本次调用临时覆盖语言（不污染上下文），`None` 沿用当前上下文 |
 | `format_diagnostic_notice(report, *, language=None)` / `render_diagnostic_notice(report, *, language=None)` | 日志不可用/不完整、解析失败步骤、构建结局提示的同源构造：前者返回字符串列表，后者返回 `list[RenderLine]`；可用时返回空列表 |
-| `set_summary_language(lang, translate_fn=None)` | 设置**当前上下文**的摘要语言（zh/en）或自定义翻译函数；线程/协程之间互不影响 |
+| `set_summary_language(lang, /, *, translate_fn=None)` | 设置**当前上下文**的摘要语言（zh/en）或自定义翻译函数；线程/协程之间互不影响 |
 | `load_config(explicit=None, *, no_config=False, cwd=None, lang="zh")` | 发现并加载 `pytexlogs.toml` / `[tool.pytexlogs]`，返回 `Config`（`ignore` 为 `IgnoreSpec` 元组，可直接传 `run_pipeline(ignore_specs=...)`）；配置非法抛 `ConfigError`；`lang` 只影响错误/警告文案语言。`Config` 另提供 `ignore_specs`（`ignore` 别名）、`pipeline_kwargs()`（映射 `ignore/lang/width/max_entries`，未配置键不写入）与 `unsupported_fields()` |
 | `find_config_file(cwd=None)` | 按父目录链发现配置文件（遇 `.git` 停止，排除无 `[tool.pytexlogs]` 的 `pyproject.toml`）；未找到返回 `None` |
 | `config_fingerprint(path)` | 纯 stat 缓存指纹 `(路径字符串, st_mtime_ns, st_size)`；`None`/不存在/stat 失败返回 `("", 0, 0)`；缓存表与失效生命周期由调用方持有 |
@@ -383,7 +383,7 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `ParsedPipelineReport` | `run_pipeline` 返回值：汇总报告 + 元数据；`report_write` 公开报告写盘结果；`grouped_by_tool()` / `iter_entries()`（产出 `(ToolResultReport, LogEntry)`）/ `sorted_entries()` / `entries_by_level(level)` 提供标准条目视图；`is_available` / `is_complete` 直通元数据 |
 | `ParsedLog` | 单个 parser 的单次解析结果 |
 | `ToolResult` | 单个工具解析结果（Manager.run / parse_auxdir 返回） |
-| `ToolResultReport` | 报告层单工具结果（JSON 兼容等级）；`ToolResultReport.from_parsed_log(parsed)` / `from_tool_result(result)` 是转换入口，`ToolResult.to_report()` 等价；`to_parsed_log(entries=...)` 无损还原；`entries_by_level(level)` / `sorted_entries()` 提供标准条目视图；多 job 时带 `jobname` / `auxdir` / `outcome` / `fls_file` |
+| `ToolResultReport` | 报告层单工具结果；条目同为 `LogEntry`（`LogLevel` 枚举，仅在 JSON 序列化时投影为字符串）；由管线内部经私有 `_from_parsed_log` / `_from_tool_result` 折叠构造（不再提供公共 `from_*` 转换入口）；`to_parsed_log(entries=...)` 可无损还原；`entries_by_level(level)` / `sorted_entries()` 提供标准条目视图；多 job 时带 `jobname` / `auxdir` / `outcome` / `fls_file` |
 | `PipelineMeta` | 流水线元数据：`outcome` / `outcome_detail` / `step_status` / `failed_steps` / `fls_file` / `fls_missing_*` / `log_available` / `diagnostics_complete` / `parse_failures` / `references_tracked`；派生访问器 `is_available` / `is_complete` / `parse_failure_steps()` / `parse_failures_text()` |
 | `ToolResultStats` | 单个 ToolResult 的统计计数器结构 |
 | `LogEntry` | 单条日志条目：level / file / line / text / error_pos_text；可选 rule_id / line_end / page / metrics / context（坏盒子数值与错误帧上下文） |
@@ -396,7 +396,7 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `RefChangeTracker` | 参考文献引用变更跟踪器 |
 | `load_report(path)` | 从 JSON 恢复 `ParsedPipelineReport`（旧版本/旧形状直接拒绝） |
 | `write_report(report, path)` | 把 `ParsedPipelineReport` 写入 JSON |
-| `to_json(obj, include_hints=True, language=None)` | 结构化导出：JSON 字符串；顶层 `hints` 提供 file/line/tool/kind/text/text_en/commands/rule_id，`include_hints=False` 回到旧载荷。可选 `language`：默认中文；`language="en"` 时 hint 的 `text` 用英文（英文缺失回退中文），`text`/`text_en` 双字段仍保留 |
+| `to_json(obj, *, min_level=None, include_hints=True, language=None)` | 结构化导出：JSON 字符串；顶层 `hints` 提供 file/line/tool/kind/text/text_en/commands/rule_id，`include_hints=False` 回到旧载荷；`min_level` 过滤低于阈值的条目。可选 `language`：默认中文；`language="en"` 时 hint 的 `text` 用英文（英文缺失回退中文），`text`/`text_en` 双字段仍保留 |
 
 ### 4. 常量 / Hint 字典（面向人类）
 

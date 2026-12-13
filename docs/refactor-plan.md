@@ -6,6 +6,10 @@
 > 实际落地偏差：`aggregate_stats` 并未删除，仍由 CLI 摘要层使用；§2 绑定清单里的
 > `pytexmk.build` 命名空间写法，在 0.6.7 起改为调用方经通用 `update_section` / 命名空间
 > 方法自行读写，库不再提供 `get_build` / `update_build` 专用 helper。
+> §5.2 计划删除的容器互转也未全删：`ToolResultReport._from_parsed_log` /
+> `_from_tool_result` 作为私有折叠保留、公共 `to_parsed_log(entries=...)` 继续公开。
+> §7 的“锁文件不动”同样有偏差：`uv.lock` 只清理了 registry 来源（第三方镜像 → 官方
+> PyPI），依赖版本未变。
 > 基线（重构前）：`1310 passed, 7 skipped`；`ruff check` / `ruff format --check` 全绿；版本 `0.6.6`。
 > 唯一消费方：上层调用方工具。除配合调用方的能力外，其余约束均可改；挡路的副产品直接砍。
 > 本方案取代旧 R3 闸门记录（已删除的 `r3-model-merge-gate.md`）的「不通过」结论——那份闸门是在

@@ -33,7 +33,7 @@
 - `parsers/`：内置 parser 与抽象基类。
 - `display/`：渲染模型 / 纯渲染器 / sink / 文案翻译 / 诊断 notice。
 - `exporters/`：唯一 JSON 出口 `json.py`（`full` / `issue` 两视图）。
-- `cli/`：薄引导（`bootstrap.py`）、参数（`args.py`）、视图（`views.py`）、分发（`main.py`）、diff。
+- `cli/`：薄引导（`bootstrap.py`）、参数（`args.py`）、视图（`views.py`）、路由（`main.py`）、管线适配（`_pipeline.py` / `_summary.py` / `_adapters.py`）与 `commands/`（`check` / `summary` / `export` / `explain` / `diff`）。
 - 条目/容器数据类 `slots=True`；配置/计划值对象 `frozen=True, slots=True`。
 
 ### 显示层分层（`display/`）
@@ -56,10 +56,10 @@
 5. 最小改动，优先保留旧字段、旧别名与旧导出格式。
 6. 定向测试通过后再跑全量；涉及打包时再装 wheel 做独立导入验证。
 
-最近一次本地全量基线（2026-12-12，Unreleased 收口批次；以实际输出为准）：
+最近一次本地全量基线（2026-12-13，0.6.7 收口批次；以实际输出为准）：
 
 ```text
-pytest: 1242 passed, 7 skipped（普通模式）
+pytest: 1337 passed, 7 skipped（Windows 3.15.2；Linux 3.14 验证同数）
 ruff check: All checks passed
 ruff format --check: 全部已格式化
 ```
@@ -72,13 +72,13 @@ ruff format --check: 全部已格式化
 优先保持这些入口的行为与签名：
 
 - 解析：`parse_log_file`、`parse_log_text`、`parse_auxdir`
-- 流水线：`run_pipeline`、`LogParserManager`、`LogParserRegistry`
+- 流水线：`run_pipeline`、`run_persisted_report`、`LogParserManager`、`LogParserRegistry`
 - 状态：`ProjectStateStore`（`PROJECT_STATE_FILENAME`、`SCHEMA_VERSION`）
 - 提示：`hint_for_text`、`hint_for_entry`、`detect_missing_package`
-- 配置：`load_config`、`find_config_file`、`Config`、`ConfigError`、`IgnoreSpec`
+- 配置：`load_config`、`find_config_file`、`config_fingerprint`、`Config`、`ConfigError`、`IgnoreSpec`
 - 导出：`to_json`
 - 报告：`load_report`、`write_report`、`report_to_issues`
-- 展示：`render_summary`、`print_summary`、`format_summary_plain/markup/ansi`、`format_footer`、`set_summary_language`
+- 展示：`render_summary`、`print_summary`、`format_summary_plain/markup/ansi`、`format_footer`、`format_diagnostic_notice`、`render_diagnostic_notice`、`set_summary_language`
 
 改动 `__all__` 或别名时，至少跑：
 
@@ -89,7 +89,9 @@ tests/test_easy_api.py
 tests/test_export_formats.py
 ```
 
-不要为了“统一命名”删除旧别名；需要弃用时先保留别名并写迁移说明。
+不要为了“统一命名”删除旧别名；需要弃用时先保留别名并写迁移说明。唯一例外是
+0.6.7 这次已批准的 breaking 收敛（旧报告模型、旧命令、旧别名按 CHANGELOG 删除），
+不再补兼容层；后续版本恢复“先弃用、后删除”的节奏。
 
 ### 新增公共名字的登记纪律
 
@@ -206,7 +208,7 @@ pytexlogs --version
 ## 10. 禁止事项
 
 - 禁止 `from ..` 跳出子包、禁止 import 上层调用方主包模块。
-- 禁止删除公共 API/别名而不保留迁移期兼容。
+- 除 0.6.7 这类已批准的一次性 breaking 收敛外，禁止删除公共 API/别名而不保留迁移期兼容。
 - 禁止绕过 `ProjectStateStore` 直接写状态 JSON。
 - 禁止把 `rich` 从可选依赖提升为硬依赖。
 - 不在 `pyproject.toml`、脚本或环境变量中配置第三方镜像索引；依赖解析走官方 PyPI，锁文件来源须与配置一致。
