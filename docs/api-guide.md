@@ -70,7 +70,7 @@ run_pipeline(
     jobname=None, auxdir=None, steps=None, captured_outputs=None,
     ignore_patterns=None, root_file=None,
     write_report_file=False, report_path=None, print_terminal=None,
-    ref_tracker_translate_fn=None, caller_version=None, text_len_fn=None,
+    ref_translate_fn=None, caller_version=None, text_len_fn=None,
     ignore_specs=None, *,
     options=None, language=None, summary_max_entries=..., summary_width=None,
     show_hints=None, show_info=None, step_status=None, include_references=True,

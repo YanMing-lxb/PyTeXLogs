@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from _entry_helpers import make_entry
 
-from pytexlogs.cli._adapters import apply_project_config
+from pytexlogs.cli._adapters import apply_config
 from pytexlogs.cli.args import build_parser
 from pytexlogs.cli.main import main
 from pytexlogs.config import ConfigError, IgnoreSpec, load_config
@@ -118,7 +118,7 @@ def test_cli_explicit_overrides_config() -> None:
     args = parser.parse_args(["--width", "90", "check", "main.log"])
     from pytexlogs.config import Config
 
-    apply_project_config(args, Config(width=120, lang="en"), ["--width", "90", "check", "main.log"])
+    apply_config(args, Config(width=120, lang="en"), ["--width", "90", "check", "main.log"])
     assert args.width == 90
     assert args.lang == "en"
 

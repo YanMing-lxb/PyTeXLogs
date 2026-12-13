@@ -42,7 +42,7 @@
 | 现状函数/代码段 | 性质 |
 | --- | --- |
 | `main` 调度、`_subparser_for`、`args.py` 的解析与 argv 归一 | 参数解析与命令路由 |
-| `_explicit_flags` / `_explicit_config_flags` / `_mentions_option` / `_apply_project_config` | argv 与配置的优先级判定（CLI 专属） |
+| `_explicit_flags` / `_explicit_config_flags` / `_mentions_option` / `apply_config` | argv 与配置的优先级判定（CLI 专属） |
 | `_collect_from_paths` | 输入适配层：stdin 读取、文件/目录分发、缺失路径收集、即时警告；内部调 core 收集器后应瘦身为薄适配 |
 | 退出码决策：`_has_errors` / `_has_warnings`、各 `fail_on_*` 分支、budget 退出、输出文件写入、color/console 构造、header/tail 文案组装、`_print_ignored` | 应用边界：把领域结论翻译成进程退出码与终端文本 |
 
@@ -81,7 +81,7 @@ MK `core/reporting/diagnostics.py` 里仍有一批本地 helper，库侧已有�
 | `test_check_budgets.py` | `_budget_violations` |
 | `test_cli_stats_round7.py` | `_aggregate_stats` |
 | `test_cli_report_pipeline.py` | `_collect_from_paths` |
-| `test_project_config.py` | `_apply_project_config` |
+| `test_project_config.py` | `apply_config` |
 | `test_round11_ux.py` | `_other_job_logs`、`_subparser_for` |
 | `test_round13_review_fixes.py` | `_explicit_config_flags`、`_mentions_option` |
 | `test_rule_ids.py` | `_entry_key`、`_filter_against_baseline` |

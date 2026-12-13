@@ -60,7 +60,7 @@ def test_run_pipeline_smoke():
     report = run_pipeline(
         print_terminal=False,
         caller_version="0.1.0",
-        ref_tracker_translate_fn=None,
+        ref_translate_fn=None,
     )
     assert report is not None
     print_summary([], use_logger=False, non_quiet=False)

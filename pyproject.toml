@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "pytexlogs"
 dynamic = ["version"]
 authors = [{ name = "焱铭", email = "lxb-yanming@foxmail.com" }]
-description = "LaTeX/BibTeX/Biber/Minted/... 日志解析独立库，从 PyTeXMK 抽离，可嵌入其他工具链。An independent LaTeX/BibTeX/Minted log parser library extracted from PyTeXMK."
+description = "LaTeX/BibTeX/Biber/Minted/... 日志解析独立库，可嵌入其他工具链。An independent LaTeX/BibTeX/Minted log parser library embeddable in other toolchains."
 readme = { file = "README.md", content-type = "text/markdown" }
 keywords = [
     "LaTeX",
