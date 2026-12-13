@@ -8,10 +8,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-__all__ = ["FLSReport", "find_usable_fls", "inspect_fls", "parse_fls"]
+__all__ = ["FLSReport", "collect_fls_missing", "find_usable_fls", "inspect_fls", "parse_fls"]
 
 
 @dataclass
@@ -103,3 +105,23 @@ def find_usable_fls(auxdir: str | Path, jobname: str) -> Path | None:
         except OSError:
             return None
     return fls_path
+
+
+def collect_fls_missing(results: Sequence[Any]) -> tuple[list[str], list[str]]:
+    """汇总各结果 ``.fls`` 的缺失 INPUT/OUTPUT；无 ``.fls`` 时返回空列表。
+
+    按 ``result.fls_file`` 去重，避免同一个 .fls 被多条工具结果重复计数。
+    返回 ``(missing_inputs, missing_outputs)``，各自排序后返回。
+    """
+    inputs: set[str] = set()
+    outputs: set[str] = set()
+    seen: set[str] = set()
+    for result in results:
+        fls_file = getattr(result, "fls_file", "") or ""
+        if not fls_file or fls_file in seen:
+            continue
+        seen.add(fls_file)
+        report = inspect_fls(fls_file)
+        inputs.update(report.missing_inputs)
+        outputs.update(report.missing_outputs)
+    return sorted(inputs), sorted(outputs)

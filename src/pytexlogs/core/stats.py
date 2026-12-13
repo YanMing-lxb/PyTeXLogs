@@ -1,17 +1,17 @@
 """过滤后的统计重算：所有导出/CLI/流水线路径共用同一口径。
 
 背景：过滤会改变条目集合，若只改 ``entries_count`` 而保留原来的
-``typesetting`` / ``overfull_boxes`` 等计数，导出的 JSON/CSV/SARIF 会自相矛盾。
+``typesetting`` / ``overfull_boxes`` 等计数，导出的 JSON 报告会自相矛盾。
 本模块只做纯函数计算，不依赖具体容器类型，便于报告模型与运行时模型复用。
 """
 
 from collections import Counter
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Literal
 
 from .models import LogLevel, level_from_value
 
-__all__ = ["recompute_stats"]
+__all__ = ["aggregate_stats", "recompute_stats"]
 
 #: 未定义引用 / 文献条目在条目文本里的稳定前缀。
 #: latex 解析器的文案已从中文（``找不到 reference``）迁移为英文
@@ -65,3 +65,36 @@ def recompute_stats(entries: Iterable[Any], stats: dict[str, Any]) -> None:
         stats["undefined_cites"] = sum(
             1 for e in entry_list if str(getattr(e, "text", "")).startswith(_UNDEFINED_CITE_PREFIXES)
         )
+
+
+def aggregate_stats(
+    results: Iterable[Any],
+    *,
+    group_by: Literal["category", "level", "parser"] = "category",
+) -> dict[str, int]:
+    """对一组结果（``ToolResult`` / ``ToolResultReport``）按维度聚合计数。
+
+    ``group_by="category"`` 键是 category（bibliography/index/code/...），
+    ``group_by="parser"`` 键是 tool_name（pdflatex/bibtex/...），
+    ``group_by="level"`` 键是等级字符串；category/parser 按条目数聚合
+    （不是每个工具结果 +1），level 动态覆盖全部等级。
+    """
+    if group_by not in ("category", "level", "parser"):
+        raise ValueError(f"未知 group_by={group_by!r}；可选：category/level/parser")
+    counter: Counter[str] = Counter()
+    for r in results:
+        cat = getattr(r, "category", None) or "unknown"
+        tname = getattr(r, "tool_name", None) or "unknown"
+        entries = getattr(r, "entries", [])
+        if group_by == "category":
+            counter[cat] += len(entries)
+        elif group_by == "parser":
+            counter[tname] += len(entries)
+        else:
+            for e in entries:
+                lvl = getattr(e, "level", "info")
+                if hasattr(lvl, "value"):
+                    counter[str(lvl.value)] += 1
+                else:
+                    counter[str(lvl)] += 1
+    return dict(counter)

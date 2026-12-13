@@ -4,17 +4,21 @@ from .formatter import (
     CATEGORY_LABEL,
     CATEGORY_ORDER,
     IMPORTANCE_LABEL,
-    format_editor_jumps,
+    LEVEL_DISPLAY,
+    LEVEL_LABEL,
+    LEVEL_NAME,
+    LEVEL_ORDER,
     set_summary_language,
 )
 from .model import LineKind, RenderLine, RenderSummary
 from .printer import (
+    format_diagnostic_notice,
     format_footer,
     format_summary_ansi,
     format_summary_markup,
     format_summary_plain,
-    log_editor_jumps,
     print_summary,
+    render_diagnostic_notice,
 )
 from .renderer import render_summary
 from .sinks import ColorPolicy, ConsoleSink, LoggerSink, PlainSink, build_default_console
@@ -23,6 +27,10 @@ __all__ = [
     "CATEGORY_LABEL",
     "CATEGORY_ORDER",
     "IMPORTANCE_LABEL",
+    "LEVEL_DISPLAY",
+    "LEVEL_LABEL",
+    "LEVEL_NAME",
+    "LEVEL_ORDER",
     "ColorPolicy",
     "ConsoleSink",
     "LineKind",
@@ -31,13 +39,13 @@ __all__ = [
     "RenderLine",
     "RenderSummary",
     "build_default_console",
-    "format_editor_jumps",
+    "format_diagnostic_notice",
     "format_footer",
     "format_summary_ansi",
     "format_summary_markup",
     "format_summary_plain",
-    "log_editor_jumps",
     "print_summary",
+    "render_diagnostic_notice",
     "render_summary",
     "set_summary_language",
 ]

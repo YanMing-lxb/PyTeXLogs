@@ -32,7 +32,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from .core.rule_ids import structural_rule_id
+from .rule_ids import structural_rule_id
 
 __all__ = [
     "RULE_IDS",
@@ -58,7 +58,7 @@ class Hint:
     #: 英文说明；为空时调用方回退到 ``text``，避免每条规则都必须准备两种语言。
     text_en: str = ""
     #: 命中的规则 id（与 ``RULE_IDS`` 一一对应）；空串表示不是规则表产出的 hint。
-    #: 该字段用于 JSON/SARIF 的可追溯性与测试断言，不参与文案生成。
+    #: 该字段用于 JSON 报告的可追溯性与测试断言，不参与文案生成。
     rule_id: str = ""
     #: 一行版说明（``hint_style="brief"`` 时使用）；为空时回退到 ``text``。
     brief: str = ""
@@ -67,10 +67,10 @@ class Hint:
 
 
 def collect_hints() -> dict[str, str]:
-    """合并三张提示表（LaTeX / BibTeX / Biber），供 CLI 与 CSV 共用。"""
-    from .parsers.biber import BIBER_WARNING_HINTS
-    from .parsers.bibtex import BIBTEX_ERROR_HINTS
-    from .parsers.latex import LATEX_LOG_HINTS
+    """合并三张提示表（LaTeX / BibTeX / Biber），供 CLI 与 JSON 导出共用。"""
+    from ..parsers.biber import BIBER_WARNING_HINTS
+    from ..parsers.bibtex import BIBTEX_ERROR_HINTS
+    from ..parsers.latex import LATEX_LOG_HINTS
 
     merged: dict[str, str] = {}
     merged.update(LATEX_LOG_HINTS)
@@ -1782,15 +1782,15 @@ def _legacy_hint_table(tool_name: str = "") -> dict[str, str]:
         return collect_hints()
     name = tool_name.lower()
     if name.startswith("biber"):
-        from .parsers.biber import BIBER_WARNING_HINTS
+        from ..parsers.biber import BIBER_WARNING_HINTS
 
         return BIBER_WARNING_HINTS
     if name.startswith("bibtex"):
-        from .parsers.bibtex import BIBTEX_ERROR_HINTS
+        from ..parsers.bibtex import BIBTEX_ERROR_HINTS
 
         return BIBTEX_ERROR_HINTS
     if name in {"latex", "pdflatex", "xelatex", "lualatex", "tectonic"}:
-        from .parsers.latex import LATEX_LOG_HINTS
+        from ..parsers.latex import LATEX_LOG_HINTS
 
         return LATEX_LOG_HINTS
     # 未知工具不要套用其他工具的提示，避免 ``WARN -`` 之类的 key 跨工具误命中。
@@ -2018,7 +2018,7 @@ def _hint_for_text_raw(text: str, tool_name: str = "") -> Hint | None:
     for rule, context in _iter_rule_matches(normalized, tool_name):
         hint = _build_rule_hint(rule, context, tool_name.lower())
         if hint is not None:
-            # 规则 id 由规则表统一注入，生成器不必逐条重复写；这让 JSON/SARIF
+            # 规则 id 由规则表统一注入，生成器不必逐条重复写；这让 JSON 报告
             # 能稳定标识“命中了哪条规则”，而文案改动不会影响该标识。
             return replace(hint, rule_id=rule.rule_id)
     return None
@@ -2147,7 +2147,7 @@ def _hint_for_rule_id(rule_id: str, text: str, tool_name: str = "") -> Hint | No
     解析器会给出 ``overfull_hbox`` / ``undefined_reference`` 这类结构化 ID，
     它们不一定在 hints 规则表里（规则表只负责文案匹配）。这种情况下沿用
     文本匹配得到的说明，但把 ``rule_id`` 固定回解析器的结构化 ID，避免
-    JSON/SARIF 退化成通用的 ``log_hint``。
+    JSON 报告退化成通用的 ``log_hint``。
     """
     if not rule_id:
         return None
@@ -2215,7 +2215,7 @@ def hint_for_entry(
     language: str | None = None,
     tool_name: str | None = None,
 ) -> Hint | None:
-    """对 ``LogEntry`` / ``ReportEntry`` 之类的条目给出建议。
+    """对 ``LogEntry`` 条目给出建议。
 
     未显式传 ``jobname`` 时，顶层文件名（不含路径分隔符）可用于推断主文件 stem；
     条目 ``file`` 含路径分隔符（``/`` 或反斜杠）时视为子文件，不据此推导主文件，

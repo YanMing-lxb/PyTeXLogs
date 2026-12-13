@@ -1,15 +1,14 @@
 """格式化逻辑：纯格式化函数与翻译系统，可独立用于 GUI/Web 输出。"""
 
-import contextvars
 import logging
 import re as _re
 import unicodedata
-from collections import Counter
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..base.i18n import _LANG, _TRANSLATE_FN, set_summary_language
 from ..core.level_meta import (
     COLOR_ACCENT,
     COLOR_CYAN,
@@ -20,6 +19,7 @@ from ..core.level_meta import (
     COLOR_MUTED,
     COLOR_WARNING,
     LEVEL_DISPLAY,
+    LEVEL_LABEL,
     LEVEL_NAME,
     LEVEL_ORDER,
 )
@@ -45,30 +45,13 @@ __all__ = [
     "COLOR_WARNING",
     "IMPORTANCE_LABEL",
     "LEVEL_DISPLAY",
+    "LEVEL_LABEL",
     "LEVEL_NAME",
     "LEVEL_ORDER",
     "display_width",
-    "format_editor_jumps",
     "resolve_summary_width",
     "set_summary_language",
 ]
-
-#: 语言与翻译函数按上下文隔离：两个线程各自渲染中/英文摘要时不会互相串台。
-_TRANSLATE_FN: contextvars.ContextVar[Callable[[str], str] | None] = contextvars.ContextVar(
-    "pytexlogs_translate_fn",
-    default=None,
-)
-_LANG: contextvars.ContextVar[str] = contextvars.ContextVar("pytexlogs_lang", default="zh")
-
-
-def set_summary_language(lang: str, /, *, translate_fn: Callable[[str], str] | None = None) -> None:
-    """设置当前上下文的摘要语言与可插拔翻译函数。
-
-    lang: "zh" | "en"（默认 "zh"）；当 translate_fn 未注入时，用内置中英对照表。
-    translate_fn: 自定义翻译函数（如 gettext.gettext），输入 str 返回 str，供外部注入。
-    """
-    _LANG.set(lang.lower())
-    _TRANSLATE_FN.set(translate_fn)
 
 
 _BuiltinDictTranslations: dict[str, str] = {
@@ -85,6 +68,10 @@ _BuiltinDictTranslations: dict[str, str] = {
     "警告": "Warning",
     "错误": "Error",
     "提示": "Info",
+    "排版提示": "Typesetting",
+    "字体提示": "Font",
+    "图形提示": "Graphics",
+    "页面提示": "Page",
     "参考文献": "Bibliography",
     "索引": "Index",
     "术语/词汇表": "Glossary",
@@ -118,6 +105,12 @@ _BuiltinDictTranslations: dict[str, str] = {
     "按 file:line 核对上面的警告；仅排版/字体类且 PDF 正常时可继续。": (
         "Check the warnings above by file:line; continue only if they are typesetting/font-only and the PDF is fine."
     ),
+    "诊断不完整或不可用：报告计数可能偏低，不能据此判断零警告。": (
+        "Diagnostics incomplete or unavailable: counts may be low; do not conclude zero warnings from this."
+    ),
+    "其中 {n} 处日志片段解析失败。": "{n} log fragment(s) failed to parse.",
+    "解析失败步骤：{steps}": "Failed steps: {steps}",
+    "构建结局：{detail}": "Build outcome: {detail}",
 }
 
 
@@ -133,7 +126,7 @@ def _t(s: str) -> str:
     return s
 
 
-# 终端摘要版式：默认宽度保持 74 列，但允许调用方（如 PyTeXMK）按自身控制台
+# 终端摘要版式：默认宽度保持 74 列，但允许上层调用方按自身控制台
 # 宽度覆盖；最小宽度用于防止悬挂缩进和路径省略被压坏。
 SUMMARY_TOTAL_LEN = 74
 MIN_SUMMARY_WIDTH = 40
@@ -169,7 +162,7 @@ def resolve_summary_width(width: int | None) -> int:
         return SUMMARY_TOTAL_LEN
     try:
         value = int(width)
-    except TypeError, ValueError:
+    except (TypeError, ValueError) as _exc:
         return SUMMARY_TOTAL_LEN
     return max(MIN_SUMMARY_WIDTH, value)
 
@@ -465,62 +458,6 @@ def _strip_rich_markup(s: str) -> str:
     return _RICH_MARKUP_RE.sub("", s)
 
 
-def _format_ref_block(
-    header: str,
-    keys: list[str],
-    symbol_style: str,
-    symbol: str = "[+]",
-    width: int = SUMMARY_TOTAL_LEN,
-    indent: str = "    ",
-    text_len_fn: Callable[[str], int] | None = None,
-) -> list[tuple[str, str]]:
-    """返回 ``(rich markup, plain)`` 行：``[+]/[-]`` header + 按宽度换行的 keys。"""
-    if not keys:
-        return []
-    header_line = f"[{symbol_style}]{_markup_escape(symbol)}[/] [bold]{_markup_escape(header)}[/]"
-    header_plain = f"{symbol} {header}"
-    result: list[tuple[str, str]] = [(header_line, header_plain)]
-    sorted_keys = sorted(keys)
-    effective_plain_width = width - _measure(indent, text_len_fn)
-
-    wrapped_rich: list[str] = []
-    wrapped_plain: list[str] = []
-    current_plain = ""
-    current_rich = ""
-    key_idx = 0
-    while key_idx < len(sorted_keys):
-        k = sorted_keys[key_idx]
-        is_last = key_idx == len(sorted_keys) - 1
-        sep_plain = ", " if not is_last else ""
-        k_rich = f"[{COLOR_CYAN}]{_markup_escape(k)}[/]"
-        sep_rich = f"[{COLOR_DIM}], [/]" if not is_last else ""
-
-        piece_plain = k + sep_plain
-        piece_rich = k_rich + sep_rich
-
-        if _measure(current_plain, text_len_fn) + _measure(piece_plain, text_len_fn) <= effective_plain_width:
-            current_plain += piece_plain
-            current_rich += piece_rich
-            key_idx += 1
-        else:
-            if current_plain:
-                wrapped_rich.append(current_rich)
-                wrapped_plain.append(current_plain)
-            if _measure(k, text_len_fn) > effective_plain_width:
-                k_trunc = _shorten_middle(k, effective_plain_width, text_len_fn)
-                wrapped_rich.append(f"[{COLOR_CYAN}]{_markup_escape(k_trunc)}[/]")
-                wrapped_plain.append(k_trunc)
-                key_idx += 1
-            current_plain = ""
-            current_rich = ""
-    if current_plain:
-        wrapped_rich.append(current_rich)
-        wrapped_plain.append(current_plain)
-
-    result.extend((indent + rich, indent + plain) for rich, plain in zip(wrapped_rich, wrapped_plain, strict=True))
-    return result
-
-
 def _format_top_boxes(
     entries: list[Any],
     top_n: int = 5,
@@ -579,45 +516,6 @@ def _format_top_boxes(
     return result
 
 
-def _format_top_cited(
-    key_counts: dict[str, int],
-    top_n: int = 10,
-    width: int = SUMMARY_TOTAL_LEN,
-    text_len_fn: Callable[[str], int] | None = None,
-) -> list[tuple[str, str]]:
-    """返回 ``(rich markup, plain)`` 行：TopN 引用排行块。"""
-    if not key_counts or top_n <= 0:
-        return []
-    items = Counter(key_counts).most_common(top_n)
-    if not items:
-        return []
-
-    sep_plain = "-" * width
-    sep_line = f"[{COLOR_DIM}]{sep_plain}[/]"
-    title_plain = f"(*) [{_t('参考文献')}] {_t('引用 Top')} {top_n}:"
-    title_line = f"[bold](*)[/] [bold]{_markup_escape(title_plain[4:])}[/]"
-    result: list[tuple[str, str]] = [(sep_line, sep_plain), (title_line, title_plain)]
-
-    max_count = max(count for _, count in items)
-    count_width = max(3, len(str(max_count)))
-    rank_width = len(f"({top_n})")
-    tail_width = 2 + count_width + 1 + _measure(_t("次引用"), text_len_fn)
-    key_width = width - 4 - rank_width - 1 - tail_width
-    key_width = max(8, min(28, key_width))
-
-    for rank, (key, count) in enumerate(items, 1):
-        key_plain = _truncate_to(key, key_width, text_len_fn)
-        key_padded = key_plain.ljust(key_width)
-        rank_str = f"({rank})".ljust(rank_width)
-        count_str = str(count).rjust(count_width)
-        line = f"    {rank_str} [{COLOR_CYAN}]{_markup_escape(key_padded)}[/]  [bold]{count_str}[/] {_t('次引用')}"
-        line_plain = f"    {rank_str} {key_padded}  {count_str} {_t('次引用')}"
-        result.append((line, line_plain))
-
-    result.append((sep_line, sep_plain))
-    return result
-
-
 _FOOTER_ERROR_TEXT = "先修上面的 ERROR（按 file:line 定位）再重跑；只剩排版/字体警告且 PDF 正常时可继续。"
 _FOOTER_OK_TEXT = "按 file:line 核对上面的警告；仅排版/字体类且 PDF 正常时可继续。"
 
@@ -647,12 +545,4 @@ def _format_footer_lines(
     continuation = " " * _measure(prefix_plain, text_len_fn)
     for chunk in chunks[1:]:
         result.append((continuation + _markup_escape(chunk), continuation + chunk))
-    return result
-
-
-def format_editor_jumps(entries: list[LogEntry]) -> list[str]:
-    result: list[str] = []
-    for e in entries:
-        pathname = Path(str(e.file or "")).name if e.file else ""
-        result.append(f"{pathname}:{e.line}: {e.text}")
     return result

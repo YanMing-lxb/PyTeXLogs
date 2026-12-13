@@ -1,7 +1,7 @@
 """纯渲染器：分组、折行、截断、配色标记全部在这里完成，不打印、不碰控制台。
 
 输入可以是 :class:`ParsedLog` / :class:`ToolResultReport` / :class:`ToolResult` /
-:class:`LogEntry` / :class:`ReportEntry` 或上述对象的列表；入口处统一归一化成
+:class:`LogEntry` 或上述对象的列表；入口处统一归一化成
 ``ParsedLog`` 列表。产物是 :class:`RenderSummary`，由输出终端（sink）落地。
 """
 
@@ -15,10 +15,9 @@ from ..core.level_meta import LEVEL_DISPLAY
 from ..core.models import (
     LogEntry,
     ParsedLog,
-    ReportEntry,
+    ReferencesReport,
     ToolResult,
     ToolResultReport,
-    level_from_value,
 )
 from . import formatter as _formatter
 from .formatter import (
@@ -26,16 +25,12 @@ from .formatter import (
     CATEGORY_ORDER,
     COLOR_ACCENT,
     COLOR_DIM,
-    COLOR_ERROR,
-    COLOR_GREEN,
     ENTRY_INDENT,
     _format_entry_lines,
     _format_footer_lines,
     _format_hint_lines,
-    _format_ref_block,
     _format_title_rule,
     _format_top_boxes,
-    _format_top_cited,
     _group_by,
     _markup_escape,
     _measure,
@@ -45,26 +40,13 @@ from .formatter import (
 from .model import LineKind, RenderLine, RenderSummary, SummaryMeta
 
 
-def _entry_as_log_entry(entry: LogEntry | ReportEntry) -> LogEntry:
-    """把报告条目（字符串等级）归一成运行时条目（LogLevel 枚举）。"""
-    if isinstance(entry, LogEntry):
-        return entry
-    return LogEntry(
-        level=level_from_value(entry.level),
-        file=entry.file or "",
-        line=entry.line or 0,
-        text=entry.text or "",
-        error_pos_text=entry.error_pos_text or "",
-        rule_id=entry.rule_id,
-        line_end=entry.line_end,
-        page=entry.page,
-        metrics=entry.metrics,
-        context=entry.context,
-    )
+def _entry_as_log_entry(entry: LogEntry) -> LogEntry:
+    """条目本就是 :class:`LogEntry`，退化为恒等。"""
+    return entry
 
 
 def _parsed_log_from_entries(
-    entries: list[LogEntry | ReportEntry],
+    entries: list[LogEntry],
     *,
     tool_name: str = "",
     category: str = "",
@@ -72,7 +54,7 @@ def _parsed_log_from_entries(
     source_path: str = "",
 ) -> ParsedLog:
     return ParsedLog(
-        entries=[_entry_as_log_entry(entry) for entry in entries],
+        entries=list(entries),
         tool_name=tool_name,
         category=category,
         importance=importance,  # type: ignore[arg-type]
@@ -96,7 +78,7 @@ def _parsed_log_from_result(result: ToolResult) -> ParsedLog:
 def _as_parsed_logs(items: Iterable[Any]) -> list[ParsedLog]:
     """把混合列表逐项归一成 ``ParsedLog``；无法识别的类型抛 TypeError。"""
     parsed_logs: list[ParsedLog] = []
-    loose_entries: list[LogEntry | ReportEntry] = []
+    loose_entries: list[LogEntry] = []
     for item in items:
         if isinstance(item, ParsedLog):
             parsed_logs.append(item)
@@ -104,13 +86,11 @@ def _as_parsed_logs(items: Iterable[Any]) -> list[ParsedLog]:
             parsed_logs.append(item.to_parsed_log())
         elif isinstance(item, ToolResult):
             parsed_logs.append(_parsed_log_from_result(item))
-        elif isinstance(item, (LogEntry, ReportEntry)):
+        elif isinstance(item, LogEntry):
             loose_entries.append(item)
         else:
             raise TypeError(
-                "摘要渲染列表项不支持 "
-                f"{type(item).__name__}；支持 ParsedLog / ToolResult / "
-                "ToolResultReport / LogEntry / ReportEntry"
+                f"摘要渲染列表项不支持 {type(item).__name__}；支持 ParsedLog / ToolResult / ToolResultReport / LogEntry"
             )
     if loose_entries:
         parsed_logs.append(_parsed_log_from_entries(loose_entries))
@@ -121,12 +101,10 @@ def _normalize_records(records: Any) -> list[ParsedLog]:
     """把单个对象或列表统一归一成 ``ParsedLog`` 列表。"""
     if isinstance(records, list):
         return _as_parsed_logs(records)
-    if isinstance(records, (ParsedLog, ToolResultReport, ToolResult, LogEntry, ReportEntry)):
+    if isinstance(records, (ParsedLog, ToolResultReport, ToolResult, LogEntry)):
         return _as_parsed_logs([records])
     raise TypeError(
-        "摘要渲染不支持 "
-        f"{type(records).__name__}；支持 ParsedLog / ToolResult / "
-        "ToolResultReport / LogEntry / ReportEntry / 上述列表"
+        f"摘要渲染不支持 {type(records).__name__}；支持 ParsedLog / ToolResult / ToolResultReport / LogEntry / 上述列表"
     )
 
 
@@ -148,12 +126,7 @@ def render_summary(
     text_len_fn: Callable[[str], int] | None = None,
     top_boxes: int = 0,
     min_box_pt: float = 0.0,
-    ref_change_report: str | None = None,
-    ref_added_keys: list[str] | None = None,
-    ref_removed_keys: list[str] | None = None,
-    ref_total: int | None = None,
-    ref_unchanged: int | None = None,
-    ref_key_counts: dict[str, int] | None = None,
+    refs: ReferencesReport | None = None,
 ) -> RenderSummary:
     """分组、折行、截断、配色标记全部算成 :class:`RenderLine`；不打印、不碰控制台。
 
@@ -258,7 +231,7 @@ def render_summary(
                         lines.append(RenderLine(entry_markup, entry_plain, LineKind.ENTRY, level))
 
                     if show_hints and level in ("error", "warning"):
-                        from ..hints import hint_for_entry
+                        from ..core.hints import hint_for_entry
 
                         hint = hint_for_entry(
                             entry,
@@ -280,80 +253,24 @@ def render_summary(
                             for hint_markup, hint_plain in _format_hint_lines(hint_body, layout_width, text_len_fn):
                                 lines.append(RenderLine(hint_markup, hint_plain, LineKind.HINT, level))
 
-        has_refs = bool(
-            ref_change_report or ref_added_keys or ref_removed_keys or (ref_total and ref_total > 0) or ref_key_counts
-        )
-        if has_refs:
+        if refs is not None and refs.tracked:
+            ref_label = _t("参考文献")
+            pian_t = _t("篇")
+
+            def _with_pian(value: int) -> str:
+                return f"{value} {pian_t}".strip() if pian_t else str(value)
+
+            body = (
+                f"{_t('共')} {_with_pian(refs.total)}"
+                f" · {_t('新增')} {refs.added_count}"
+                f" · {_t('移除')} {refs.removed_count}"
+                f" · {_t('未变动')} {_with_pian(refs.unchanged_count)}"
+            )
+            ref_plain = f"    [{ref_label}] {body}"
+            ref_markup = f"[bold]    {_markup_escape(f'[{ref_label}]')} [/]{_markup_escape(body)}"
             if lines:
                 lines.append(RenderLine("", "", LineKind.SEPARATOR, None))
-            lines.append(
-                RenderLine(
-                    f"[{COLOR_DIM}]{'-' * layout_width}[/]",
-                    "-" * layout_width,
-                    LineKind.SEPARATOR,
-                    None,
-                )
-            )
-
-        if ref_change_report:
-            lines.append(RenderLine(ref_change_report, ref_change_report, LineKind.REFS, None))
-
-        if ref_added_keys:
-            ref_label = _t("参考文献")
-            added_t = _t("新增")
-            added_header = f"[{ref_label}] {added_t} {len(ref_added_keys)}:"
-            added_block = _format_ref_block(
-                added_header,
-                sorted(ref_added_keys),
-                symbol_style=f"bold {COLOR_GREEN}",
-                symbol="[+]",
-                width=layout_width,
-                indent="    ",
-                text_len_fn=text_len_fn,
-            )
-            for line, plain in added_block:
-                lines.append(RenderLine(line, plain, LineKind.REFS, None))
-
-        if ref_removed_keys:
-            ref_label = _t("参考文献")
-            removed_t = _t("移除")
-            removed_header = f"[{ref_label}] {removed_t} {len(ref_removed_keys)}:"
-            removed_block = _format_ref_block(
-                removed_header,
-                sorted(ref_removed_keys),
-                symbol_style=f"bold {COLOR_ERROR}",
-                symbol="[-]",
-                width=layout_width,
-                indent="    ",
-                text_len_fn=text_len_fn,
-            )
-            for line, plain in removed_block:
-                lines.append(RenderLine(line, plain, LineKind.REFS, None))
-
-        if ref_total and ref_total > 0:
-            ref_label = _t("参考文献")
-            total_t = _t("共")
-            unchanged_t = _t("未变动")
-            pian_t = _t("篇")
-            comma = _t("，")
-            comma_sep = ", " if comma == "," else comma
-            if pian_t:
-                body = f"{total_t} {ref_total} {pian_t}{comma_sep}{unchanged_t} {ref_unchanged or 0} {pian_t}"
-            else:
-                body = f"{total_t} {ref_total}{comma_sep}{unchanged_t} {ref_unchanged or 0}"
-            total_plain = f"    [{ref_label}] {body}"
-            total_markup = f"[bold]    {_markup_escape(f'[{ref_label}]')} [/]{_markup_escape(body)}"
-            lines.append(RenderLine(total_markup, total_plain, LineKind.REFS, None))
-
-        if ref_key_counts and len(ref_key_counts) > 0:
-            top_block = _format_top_cited(
-                ref_key_counts,
-                top_n=5,
-                width=layout_width,
-                text_len_fn=text_len_fn,
-            )
-            for line, plain in top_block:
-                lines.append(RenderLine(line, plain, LineKind.REFS, None))
+            lines.append(RenderLine(ref_markup, ref_plain, LineKind.REFS, None))
 
         if top_boxes > 0 and "typesetting" in levels_to_show:
             box_entries = [entry for cat in CATEGORY_ORDER for entry in grouped["typesetting"][cat]]

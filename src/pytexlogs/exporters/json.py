@@ -2,24 +2,23 @@
 
 import dataclasses
 import json
-from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+from ..base.version import __version__
 from ..core.models import (
     REPORT_SCHEMA_VERSION,
     LogEntry,
     LogLevel,
     ParsedLog,
     ParsedPipelineReport,
-    ReportEntry,
     ToolResult,
     ToolResultReport,
     ToolResultStats,
     level_from_value,
+    meets_level,
 )
 from ..core.stats import recompute_stats
-from ..version import __version__
 
 
 def _hint_payload(
@@ -34,13 +33,13 @@ def _hint_payload(
 ) -> dict[str, Any] | None:
     """为导出层条目生成结构化 hint；无匹配时返回 ``None``。
 
-    不把 hint 塞回 ``LogEntry`` / ``ReportEntry``，避免改变既有数据模型与
+    不把 hint 塞回 ``LogEntry``，避免改变既有数据模型与
     JSON 条目字段集合；导出层只新增一个独立的 ``hints`` 数组。
 
     ``language`` 为可选透传：``"en"`` 时 hint 的 ``text`` 取英文说明（缺失时
     回退中文）；``None``/其他值保持默认中文。``text_en`` 双字段始终保留。
     """
-    from ..hints import hint_for_entry
+    from ..core.hints import hint_for_entry
 
     context_job = jobname or (Path(source_path).stem if source_path else None)
     hint = hint_for_entry(
@@ -94,24 +93,38 @@ def _collect_export_hints(
     return result
 
 
-def _report_entry_to_log_entry(entry: ReportEntry) -> LogEntry:
-    """报告条目（level 为字符串）→ 运行时条目（level 为枚举）。
+def entry_to_dict(entry: LogEntry, *, view: Literal["full", "issue"] = "full") -> dict[str, Any]:
+    """条目唯一序列化出口：``full`` 全量视图 / ``issue`` 最小定位视图。
 
-    报告模型为了 JSON 兼容把等级存成字符串，导出 CSV/SARIF 与展示层需要枚举
-    才能比较严重度；转换只在这里做一次，避免每个导出器各写一张映射表。
+    ``full``：level 投影为字符串；file/line/text/error_pos_text 非空默认；
+    rule_id/line_end/page/context 为 ``None`` 出 ``null``；metrics 为 ``None`` 时
+    省略该键。``issue``：level/file/line/text + 可选 rule_id（缺失省略），正文单行归一。
     """
-    return LogEntry(
-        level=level_from_value(entry.level),
-        file=entry.file or "",
-        line=entry.line or 0,
-        text=entry.text or "",
-        error_pos_text=entry.error_pos_text or "",
-        rule_id=entry.rule_id,
-        line_end=entry.line_end,
-        page=entry.page,
-        metrics=entry.metrics,
-        context=entry.context,
-    )
+    level = level_from_value(entry.level).value
+    if view == "issue":
+        issue: dict[str, Any] = {
+            "level": level,
+            "file": entry.file or "",
+            "line": entry.line or 0,
+            "text": " ".join(str(entry.text or "").split()),
+        }
+        if entry.rule_id:
+            issue["rule_id"] = entry.rule_id
+        return issue
+    payload: dict[str, Any] = {
+        "level": level,
+        "file": entry.file or "",
+        "line": entry.line or 0,
+        "text": entry.text or "",
+        "error_pos_text": entry.error_pos_text or "",
+        "rule_id": entry.rule_id,
+        "line_end": entry.line_end,
+        "page": entry.page,
+        "context": entry.context,
+    }
+    if entry.metrics is not None:
+        payload["metrics"] = entry.metrics
+    return payload
 
 
 def _result_to_dict(tr: ToolResultReport) -> dict[str, Any]:
@@ -128,21 +141,7 @@ def _result_to_dict(tr: ToolResultReport) -> dict[str, Any]:
         "category": tr.category,
         "importance": tr.importance,
         "source_path": tr.source_path or "",
-        "entries": [
-            {
-                "level": e.level.value if hasattr(e.level, "value") else str(e.level),
-                "file": e.file or "",
-                "line": e.line or 0,
-                "text": e.text or "",
-                "error_pos_text": e.error_pos_text or "",
-                "rule_id": e.rule_id or "",
-                "line_end": e.line_end,
-                "page": e.page,
-                "metrics": e.metrics or {},
-                "context": e.context or "",
-            }
-            for e in tr.entries
-        ],
+        "entries": [entry_to_dict(e) for e in tr.entries],
         "stats": {
             "entries_count": tr.stats.get("entries_count", len(tr.entries)),
             "stats": {key: value for key, value in tr.stats.items() if key != "entries_count"},
@@ -157,25 +156,17 @@ def _result_to_dict(tr: ToolResultReport) -> dict[str, Any]:
     return payload
 
 
-def _log_entry_to_dict(entry: LogEntry) -> dict[str, Any]:
-    """运行时条目（枚举等级）→ JSON 兼容 dict。"""
-    return {
-        "level": entry.level.value if hasattr(entry.level, "value") else str(entry.level),
-        "file": entry.file or "",
-        "line": entry.line or 0,
-        "text": entry.text or "",
-        "error_pos_text": entry.error_pos_text or "",
-        "rule_id": entry.rule_id or "",
-        "line_end": entry.line_end,
-        "page": entry.page,
-        "metrics": entry.metrics or {},
-        "context": entry.context or "",
-    }
-
-
 def _tool_result_to_dict(tr: ToolResult) -> dict[str, Any]:
-    """``ToolResult``（含 ``ToolResultStats``）→ ``dataclasses.asdict`` 结构化 dict。"""
-    return dataclasses.asdict(tr)
+    """``ToolResult``（含 ``ToolResultStats``）→ 结构化 dict；条目走 ``entry_to_dict``。"""
+    return {
+        "tool_name": tr.tool_name,
+        "category": tr.category,
+        "importance": tr.importance,
+        "source_path": tr.source_path,
+        "raw_text": tr.raw_text,
+        "entries": [entry_to_dict(e) for e in tr.entries],
+        "stats": {"entries_count": tr.stats.entries_count, "stats": dict(tr.stats.stats)},
+    }
 
 
 def _parsed_log_to_dict(plog: ParsedLog) -> dict[str, Any]:
@@ -185,21 +176,9 @@ def _parsed_log_to_dict(plog: ParsedLog) -> dict[str, Any]:
         "category": plog.category,
         "importance": plog.importance,
         "source_path": plog.source_path or "",
-        "entries": [_log_entry_to_dict(e) for e in plog.entries],
+        "entries": [entry_to_dict(e) for e in plog.entries],
         "stats": dict(plog.stats),
     }
-
-
-def _entry_rank(entry: Any) -> int:
-    """取条目的严重度序号（越小越严重），未知按 INFO。"""
-    level = getattr(entry, "level", LogLevel.INFO)
-    if hasattr(level, "severity"):
-        return int(level.severity)
-    value = str(getattr(level, "value", level))
-    try:
-        return int(LogLevel(value).severity)
-    except ValueError:
-        return int(LogLevel.INFO.severity)
 
 
 def filter_by_level(obj: Any, min_level: LogLevel | None) -> Any:
@@ -244,7 +223,7 @@ def filter_by_level(obj: Any, min_level: LogLevel | None) -> Any:
             elif isinstance(item, ParsedLog):
                 filtered.append(_filter_parsed_log(item, min_level))
             elif isinstance(item, ToolResult):
-                kept = [e for e in item.entries if _entry_rank(e) <= int(min_level.severity)]
+                kept = [e for e in item.entries if meets_level(e, min_level)]
                 new_stats = dict(item.stats.stats)
                 recompute_stats(kept, new_stats)
                 filtered.append(
@@ -258,7 +237,7 @@ def filter_by_level(obj: Any, min_level: LogLevel | None) -> Any:
                     )
                 )
             elif isinstance(item, LogEntry):
-                if _entry_rank(item) <= int(min_level.severity):
+                if meets_level(item, min_level):
                     filtered.append(item)
             else:
                 filtered.append(item)
@@ -276,7 +255,7 @@ _EMPTY_SEVERITY_BUCKET: dict[str, int] = {
 
 def _filter_report_result(tr: ToolResultReport, min_level: LogLevel) -> ToolResultReport:
     """按严重度过滤单个报告结果，并重算全部可推导统计。"""
-    kept = [e for e in tr.entries if _entry_rank(e) <= int(min_level.severity)]
+    kept = [e for e in tr.entries if meets_level(e, min_level)]
     stats = dict(tr.stats)
     recompute_stats(kept, stats)
     return dataclasses.replace(tr, entries=kept, stats=stats)
@@ -289,7 +268,7 @@ def _filter_parsed_log(plog: ParsedLog, min_level: LogLevel) -> ParsedLog:
     ``to_json([parsed], min_level=ERROR)`` 与单对象入口行为不一致；抽成
     共用函数后，单个与列表分支永远走同一套过滤口径。
     """
-    kept = [e for e in plog.entries if _entry_rank(e) <= int(min_level.severity)]
+    kept = [e for e in plog.entries if meets_level(e, min_level)]
     stats = dict(plog.stats)
     recompute_stats(kept, stats)
     return dataclasses.replace(plog, entries=kept, stats=stats)
@@ -311,7 +290,7 @@ def _flatten_to_entries(
     if isinstance(obj, ParsedPipelineReport):
         result.extend(
             (
-                _report_entry_to_log_entry(e),
+                e,
                 tr.category or "",
                 tr.tool_name or "",
                 tr.source_path or "",
@@ -328,7 +307,7 @@ def _flatten_to_entries(
             if isinstance(item, ToolResultReport):
                 result.extend(
                     (
-                        _report_entry_to_log_entry(e),
+                        e,
                         item.category or "",
                         item.tool_name or "",
                         item.source_path or "",
@@ -349,15 +328,19 @@ def _flatten_to_entries(
 
 
 def report_to_dict(report: ParsedPipelineReport) -> dict[str, Any]:
-    """将 ParsedPipelineReport 递归转为 dict；若 references.key_counts 非空但 top_cited 为空则自动补 Top10。"""
-    d = dataclasses.asdict(report)
-    refs = d.get("references")
-    if isinstance(refs, dict):
-        kc = refs.get("key_counts")
-        tc = refs.get("top_cited")
-        if kc and not tc:
-            refs["top_cited"] = [{"key": str(k), "count": int(c)} for k, c in Counter(kc).most_common(10)]
-    return d
+    """将顶层报告递归转为 dict；条目快照统一走 :func:`entry_to_dict`。
+
+    其余非条目字段按模型原结构输出；``tool_results[].entries`` 与
+    ``config_ignored.suppressed_entries`` 不再由 ``dataclasses.asdict`` 二次构造，
+    保证全仓条目 dict 只有一份字段映射。
+    """
+    payload = dataclasses.asdict(report)
+    for tr_obj, tr_dict in zip(report.tool_results, payload["tool_results"], strict=True):
+        tr_dict["entries"] = [entry_to_dict(e) for e in tr_obj.entries]
+    payload["config_ignored"]["suppressed_entries"] = [
+        entry_to_dict(e) for e in report.config_ignored.suppressed_entries
+    ]
+    return payload
 
 
 def to_json(
@@ -423,7 +406,7 @@ def to_json(
                 elif isinstance(item, ParsedLog):
                     results.append(_parsed_log_to_dict(item))
                 elif isinstance(item, LogEntry):
-                    results.append(dataclasses.asdict(item))
+                    results.append(entry_to_dict(item))
                 else:
                     raise TypeError(
                         f"to_json 不支持列表项类型 {type(item).__name__}；"
@@ -436,7 +419,7 @@ def to_json(
             }
     elif isinstance(obj, LogEntry):
         data = {
-            "results": [_log_entry_to_dict(obj)],
+            "results": [entry_to_dict(obj)],
             "__format__": "pytexlogs-json-v1",
             "pytexlogs_version": __version__,
         }

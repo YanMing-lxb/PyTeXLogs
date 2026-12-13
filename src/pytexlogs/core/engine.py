@@ -3,8 +3,6 @@
 import logging
 import re
 import time
-import warnings
-from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -17,20 +15,21 @@ from .ignore import apply_ignore
 from .logkind import _append_captured_steps, plan_default_steps
 from .manager import LogParserManager
 from .models import (
+    REPORT_FILENAME_TEMPLATE,
     REPORT_SCHEMA_VERSION,
     ConfigIgnoredReport,
+    LogEntry,
     LogLevel,
     ParsedLog,
     ParsedPipelineReport,
     ParseFailure,
     PipelineMeta,
     ReferencesReport,
-    ReportEntry,
     ReportWriteResult,
     ToolResultReport,
     fill_report_rule_ids,
 )
-from .reftracker import RefChangeTracker
+from .refs import RefChangeTracker
 from .stats import recompute_stats
 
 logger = logging.getLogger(__name__)
@@ -52,10 +51,29 @@ _UNSET = _UnsetType()
 
 
 @dataclass(slots=True)
+class SummaryRenderRequest:
+    """终端摘要渲染请求：core 只承载数据与配置，不认识渲染器具体类型。
+
+    渲染回调由 CLI / 上层注入；core 不 import display，回调返回值忽略。
+    """
+
+    tool_reports: list[ToolResultReport]
+    ref_report: ReferencesReport
+    jobname: str | None
+    root_file: str | None
+    text_len_fn: Callable[[str], int] | None
+    language: str | None
+    summary_max_entries: int | None
+    summary_width: int | None
+    show_hints: bool
+    show_info: bool
+
+
+@dataclass(slots=True)
 class PipelineOptions:
     """``run_pipeline`` 的可选参数包（内部结构，不加入公共 ``__all__``）。
 
-    优先级固定为：显式参数 > ``options`` > ``project_config`` > 默认值。
+    优先级固定为：显式参数 > ``options`` > 默认值。
     ``None`` 表示“没有覆盖”，布尔项也用 ``None`` 区分“未指定”与显式 ``False``。
     """
 
@@ -119,91 +137,6 @@ def _specs_from_ignore_patterns(ignore_patterns: Sequence[str] | None) -> list[A
     return specs
 
 
-def _project_config_values(project_config: Any) -> dict[str, Any]:
-    """把旧 ``project_config``（dict 或 Config 对象）归一成受支持的键。
-
-    该参数 0.6.5 起仅作为兼容入口；非空时发出 ``DeprecationWarning``，未知键
-    只 warning 不崩溃。非法值同样降级为 warning，避免库调用被配置问题打断。
-    """
-    if not project_config:
-        return {}
-    if isinstance(project_config, Mapping):
-        data = dict(project_config)
-    else:
-        data = {
-            key: getattr(project_config, key)
-            for key in (
-                "ignore",
-                "lang",
-                "width",
-                "summary_max_entries",
-                "show_hints",
-                "show_info",
-                "ref_translate_fn",
-            )
-            if hasattr(project_config, key)
-        }
-
-    warnings.warn(
-        "run_pipeline(project_config=...) 已弃用，请改用 PipelineOptions 或显式参数",
-        DeprecationWarning,
-        stacklevel=3,
-    )
-    known = {
-        "ignore",
-        "lang",
-        "width",
-        "summary_max_entries",
-        "show_hints",
-        "show_info",
-        "ref_translate_fn",
-    }
-    unknown = set(data) - known
-    if unknown:
-        logger.warning("project_config: unknown keys ignored: %s", sorted(unknown))
-
-    values: dict[str, Any] = {}
-    lang = data.get("lang")
-    if lang is not None:
-        if lang in {"zh", "en"}:
-            values["lang"] = lang
-        else:
-            logger.warning("project_config.lang must be zh/en; ignored: %r", lang)
-    width = data.get("width")
-    if width is not None:
-        if isinstance(width, int) and not isinstance(width, bool) and width > 0:
-            values["width"] = width
-        else:
-            logger.warning("project_config.width must be a positive integer; ignored: %r", width)
-    max_entries = data.get("summary_max_entries")
-    if max_entries is not None:
-        if isinstance(max_entries, int) and not isinstance(max_entries, bool) and max_entries >= 0:
-            values["summary_max_entries"] = max_entries
-        else:
-            logger.warning(
-                "project_config.summary_max_entries must be a non-negative integer; ignored: %r", max_entries
-            )
-    for key in ("show_hints", "show_info"):
-        flag = data.get(key)
-        if flag is not None:
-            if isinstance(flag, bool):
-                values[key] = flag
-            else:
-                logger.warning("project_config.%s must be a bool; ignored: %r", key, flag)
-    translate_fn = data.get("ref_translate_fn")
-    if translate_fn is not None:
-        if callable(translate_fn):
-            values["ref_translate_fn"] = translate_fn
-        else:
-            logger.warning("project_config.ref_translate_fn must be callable; ignored")
-    ignore = data.get("ignore")
-    # 空 ignore 只是 Config 的默认值，不能算“显式选择了规则集”：
-    # 否则会把调用方的 ignore_patterns / ignore_specs 静默吞掉。
-    if ignore:
-        values["ignore"] = ignore
-    return values
-
-
 def _build_severity_counts(tool_reports: Sequence[ToolResultReport]) -> dict[str, dict[str, int]]:
     """按类别聚合等级桶；所有等级都由枚举动态生成，避免漏桶。"""
     empty_buckets = {**{value: 0 for value in _LEVEL_VALUES}, "total": 0}
@@ -211,8 +144,9 @@ def _build_severity_counts(tool_reports: Sequence[ToolResultReport]) -> dict[str
     for tool in tool_reports:
         bucket = severity_counts.setdefault(tool.category, dict(empty_buckets))
         for entry in tool.entries:
-            if entry.level in bucket:
-                bucket[entry.level] += 1
+            level_value = entry.level.value
+            if level_value in bucket:
+                bucket[level_value] += 1
             bucket["total"] += 1
     return severity_counts
 
@@ -241,7 +175,7 @@ def _infer_jobname(auxdir: str | Path, root_file: str | None) -> str | None:
             return (0, 0, path.name)
         return (stat.st_size, stat.st_mtime_ns, path.name)
 
-    # 与 CLI ``_find_jobname_from_logs`` 保持一致：优先最大的 .log；
+    # 与 ``core.paths.find_jobname_from_logs`` 保持一致：优先最大的 .log；
     # 同尺寸时再用 mtime/文件名做稳定 tie-break，避免字母序误选 a.log。
     logs = sorted(
         (p for p in aux.glob("*.log") if p.is_file()),
@@ -274,13 +208,12 @@ def run_pipeline(
     steps: list[str] | None = None,
     captured_outputs: dict[str, str] | None = None,
     ignore_patterns: list[str] | None = None,
-    project_config: Any = None,
     root_file: str | None = None,
     write_report_file: bool = False,
     report_path: str | Path | None = None,
     print_terminal: bool | None = None,
     ref_tracker_translate_fn: Callable[[str], str] | None = None,
-    pytexmk_version: str | None = None,
+    caller_version: str | None = None,
     text_len_fn: Callable[[str], int] | None = None,
     ignore_specs: Sequence[Any] | None = None,
     *,
@@ -292,6 +225,7 @@ def run_pipeline(
     show_info: bool | None = None,
     step_status: Mapping[str, str] | None = None,
     include_references: bool = True,
+    summary_renderer: Callable[[SummaryRenderRequest], None] | None = None,
 ) -> ParsedPipelineReport:
     """入口函数：日志发现 → 解析 → 汇总 → 终端打印 → 报告写盘 → 返回结构化报告。
 
@@ -299,65 +233,53 @@ def run_pipeline(
     biber_output/other_engine_outputs/quiet`` 旧位置参数与 ``write_report`` 旧名
     已删除，调用方需统一用 ``steps`` + ``captured_outputs`` + ``write_report_file``。
 
-    0.6.5 起参数优先级固定为：**显式参数 > ``options`` > ``project_config`` > 默认值**。
-    ``project_config`` 仅为兼容旧调用保留，非空时发出 ``DeprecationWarning``；
+    参数优先级固定为：**显式参数 > ``options`` > 默认值**。
     ``ignore_specs`` 走与 CLI ``[[ignore]]`` 相同的 ``apply_ignore`` 语义，
     ``ignore_patterns`` 仍作为纯文本正则的快捷方式保留。
+    ``caller_version`` 由调用方（上层工具）注入自己的版本号；库不填自身版本。
 
     ``summary_max_entries`` 默认每个「等级 × 类别」组只打印 20 条，避免库调用
     一份大日志时刷屏；显式传 ``None`` 可恢复全量输出。``summary_width`` 用于
     按调用方控制台宽度覆盖默认 74 列版式。``show_hints`` / ``show_info`` 默认
     ``False``，需要与 CLI 相同的建议/提示级展示时显式打开；``print_terminal=False``
     可关闭终端摘要，只返回报告。``include_references=False`` 跳过 aux/bcf 引用
-    跟踪与状态回写，只保留编译诊断，适合 PyTeXMK 的每次构建快速路径。
+    跟踪与状态回写，只保留编译诊断，适合上层工具的每次构建快速路径。
+
+    ``summary_renderer`` 是可选的摘要渲染回调：core 只把摘要所需数据与配置封装为
+    :class:`SummaryRenderRequest` 传给回调，自身不 import display。回调为 ``None``
+    时不渲染、不拉起展示层，``render_ms`` 保持 0；``print_terminal`` 仅作为旧调用
+    兼容形参保留，是否真正出摘要取决于是否注入了回调。
     """
     if captured_outputs is None:
         captured_outputs = {}
 
     opts = options or PipelineOptions()
-    config_values = _project_config_values(project_config)
 
     effective_language = language if language is not None else opts.language
-    if effective_language is None:
-        effective_language = config_values.get("lang")
 
     effective_width = summary_width if summary_width is not None else opts.summary_width
-    if effective_width is None:
-        effective_width = config_values.get("width")
 
     # ``20`` 是历史默认值，但不能拿它当“未显式指定”的哨兵：调用方显式传 20
-    # 时同样必须压过 options/config。用私有哨兵区分“省略参数”和“显式 None”。
+    # 时同样必须压过 options。用私有哨兵区分“省略参数”和“显式 None”。
     if summary_max_entries is _UNSET:
         if opts.summary_max_entries is not None:
             effective_max_entries = opts.summary_max_entries
         else:
-            effective_max_entries = config_values.get("summary_max_entries", 20)
+            effective_max_entries = 20
     else:
         effective_max_entries = summary_max_entries
 
     effective_show_hints = show_hints if show_hints is not None else opts.show_hints
-    if effective_show_hints is None:
-        effective_show_hints = bool(config_values.get("show_hints", False))
     effective_show_info = show_info if show_info is not None else opts.show_info
-    if effective_show_info is None:
-        effective_show_info = bool(config_values.get("show_info", False))
 
-    effective_translate = (
-        ref_tracker_translate_fn
-        if ref_tracker_translate_fn is not None
-        else (opts.ref_translate_fn or config_values.get("ref_translate_fn"))
-    )
+    effective_translate = ref_tracker_translate_fn if ref_tracker_translate_fn is not None else opts.ref_translate_fn
 
     if ignore_specs is not None:
         effective_specs = _coerce_ignore_specs(ignore_specs)
     elif opts.ignore_specs is not None:
         effective_specs = _coerce_ignore_specs(opts.ignore_specs)
     elif ignore_patterns:
-        # 显式旧参数也优先于 project_config；Config.ignore 的空默认值
-        # 不应再让这里静默失效。
         effective_specs = _specs_from_ignore_patterns(ignore_patterns)
-    elif config_values.get("ignore"):
-        effective_specs = _coerce_ignore_specs(config_values["ignore"])
     else:
         effective_specs = []
 
@@ -377,7 +299,7 @@ def run_pipeline(
         jobname = "pytexlogs_default_job"
 
     try:
-        effective_pytexmk_version = pytexmk_version or "unknown"
+        effective_caller_version = caller_version or "unknown"
         if steps is None:
             # 按实际存在的日志文件规划，避免同一份 .blg/.ilg/.log 被多个 parser 重复消费；
             # captured_outputs 的 key 也必须进入步骤，否则 biber 等纯文本输出会被静默忽略。
@@ -396,7 +318,7 @@ def run_pipeline(
             report_path=report_path,
             print_terminal=print_terminal,
             ref_tracker_translate_fn=effective_translate,
-            pytexmk_version=effective_pytexmk_version,
+            caller_version=effective_caller_version,
             text_len_fn=text_len_fn,
             language=effective_language,
             summary_max_entries=effective_max_entries,
@@ -406,6 +328,7 @@ def run_pipeline(
             step_status=step_status,
             ephemeral_auxdir=_td is not None,
             include_references=include_references,
+            summary_renderer=summary_renderer,
         )
     finally:
         if _td is not None:
@@ -414,11 +337,10 @@ def run_pipeline(
             _sh.rmtree(_td, ignore_errors=True)
 
 
-def _entry_to_report(entry: Any, tool_name: str = "") -> ReportEntry:
-    """把运行时条目对象统一转成报告条目；转换点只留在 models.py。"""
-    report = entry if isinstance(entry, ReportEntry) else ReportEntry.from_log_entry(entry)
-    fill_report_rule_ids([report], tool_name)
-    return report
+def _entry_to_report(entry: LogEntry, tool_name: str = "") -> LogEntry:
+    """条目本就是 :class:`LogEntry`；原地补 rule_id，不再做模型折算。"""
+    fill_report_rule_ids([entry], tool_name)
+    return entry
 
 
 @dataclass(slots=True)
@@ -573,37 +495,25 @@ def _track_references(
 ) -> tuple[ReferencesReport, int]:
     """读取 aux/bcf、与状态缓存做 diff；任何异常都降级为空报告。"""
     start = time.perf_counter()
-    aux_path = auxdir_path / f"{jobname}.aux"
-    bcf_path = auxdir_path / f"{jobname}.bcf"
-    ref_aux_file = str(aux_path) if aux_path.is_file() else ""
-    ref_bcf_file = str(bcf_path) if bcf_path.is_file() else ""
     try:
         tracker = RefChangeTracker(auxdir_path, jobname, translate_fn=translate_fn)
         mode = tracker.detect_mode()
         if mode == "unknown":
             # 无 aux/bcf：既不能 diff（旧键会被误判为 removed），也不能回写
-            # （否则旧缓存被清空）；报告侧保持空键集。
-            ref_report = ReferencesReport(
-                mode=mode,
-                aux_file=ref_aux_file,
-                bcf_file=ref_bcf_file,
-            )
+            # （否则旧缓存被清空）；报告侧标记为未跟踪。
+            ref_report = ReferencesReport(tracked=False, mode=mode)
         else:
             raw_keys, key_counts = tracker.extract_current_with_counts(mode)
             old_keys = tracker.load_cache()
             diff = tracker.diff(raw_keys, old_keys)
             current_keys = sorted(set(raw_keys))
             ref_report = ReferencesReport(
-                current_keys=current_keys,
-                added=sorted(diff.get("added", set())),
-                removed=sorted(diff.get("removed", set())),
-                unchanged=sorted(diff.get("unchanged", set())),
-                key_counts=key_counts,
-                top_cited=[{"key": k, "count": c} for k, c in Counter(key_counts).most_common(10)],
+                tracked=True,
                 mode=mode,
-                aux_file=ref_aux_file,
-                bcf_file=ref_bcf_file,
-                summary=tracker.format_report(diff, len(current_keys)),
+                total=len(current_keys),
+                added_count=len(diff.get("added", set())),
+                removed_count=len(diff.get("removed", set())),
+                unchanged_count=len(diff.get("unchanged", set())),
             )
             # 只有确实检测到 aux/bcf 引用源文件才回写缓存。
             try:
@@ -640,7 +550,7 @@ def _apply_ignore_stage(
         language=language or "zh",
         collect_counts=False,
     )
-    suppressed_entries: list[ReportEntry] = []
+    suppressed_entries: list[LogEntry] = []
     for before, after in zip(original_reports, filtered_reports, strict=True):
         kept_ids = {id(entry) for entry in after.entries}
         suppressed_entries.extend(entry for entry in before.entries if id(entry) not in kept_ids)
@@ -653,47 +563,6 @@ def _apply_ignore_stage(
             original_severity_counts=original_severity_counts,
         ),
     )
-
-
-def _render_summary_stage(
-    tool_reports: list[ToolResultReport],
-    ref_report: ReferencesReport,
-    *,
-    jobname: str,
-    root_file: str | None,
-    text_len_fn: Callable[[str], int] | None,
-    language: str | None,
-    summary_max_entries: int | None,
-    summary_width: int | None,
-    show_hints: bool,
-    show_info: bool,
-) -> int:
-    """渲染终端摘要并返回耗时（毫秒）；只由 ``run_pipeline`` 调用。"""
-    from ..display.printer import print_summary
-
-    # 内部占位 jobname 只用于临时 auxdir，不能泄漏到 hint。
-    hint_jobname = None if jobname == "pytexlogs_default_job" else jobname
-    start = time.perf_counter()
-    print_summary(
-        tool_reports,
-        use_logger=False,
-        non_quiet=True,
-        show_info=show_info,
-        ref_change_report=None,
-        ref_added_keys=ref_report.added,
-        ref_removed_keys=ref_report.removed,
-        ref_total=len(ref_report.current_keys),
-        ref_unchanged=len(ref_report.unchanged),
-        ref_key_counts=ref_report.key_counts,
-        text_len_fn=text_len_fn,
-        language=language,
-        max_entries=summary_max_entries,
-        show_hints=show_hints,
-        jobname=hint_jobname,
-        root_file=root_file,
-        width=summary_width,
-    )
-    return int((time.perf_counter() - start) * 1000)
 
 
 def _write_report_stage(
@@ -709,7 +578,7 @@ def _write_report_stage(
 
     # 内部临时 auxdir 在 finally 会被删除，默认报告不能落在那里。
     report_dir = Path.cwd() if ephemeral_auxdir else auxdir_path
-    default_report_path = report_dir / f"{jobname}.pytexmk-report.json"
+    default_report_path = report_dir / REPORT_FILENAME_TEMPLATE.format(jobname=jobname)
     actual_path = Path(report_path) if report_path else default_report_path
     result = ReportWriteResult(attempted=True)
     write_error: str | None = None
@@ -738,7 +607,7 @@ def _run_pipeline_impl(
     report_path: str | Path | None,
     print_terminal: bool,
     ref_tracker_translate_fn: Callable[[str], str] | None,
-    pytexmk_version: str,
+    caller_version: str,
     text_len_fn: Callable[[str], int] | None,
     language: str | None = None,
     summary_max_entries: int | None = None,
@@ -748,6 +617,7 @@ def _run_pipeline_impl(
     ephemeral_auxdir: bool = False,
     step_status: Mapping[str, str] | None = None,
     include_references: bool = True,
+    summary_renderer: Callable[[SummaryRenderRequest], None] | None = None,
 ) -> ParsedPipelineReport:
     """流水线编排：解析 → 引用跟踪 → 忽略过滤 → 报告 → 渲染/写盘。"""
     auxdir_path = Path(auxdir)
@@ -770,7 +640,7 @@ def _run_pipeline_impl(
     failed_steps = [name for name, status in status_map.items() if status not in ("ok", "skipped")]
     tool_reports = list(parse_result.tool_reports)
     reported_tools = {report.tool_name for report in tool_reports}
-    # 条目文本会进 JSON/SARIF 载荷：按调用方语言出中/英，rule_id 保持稳定。
+    # 条目文本会进 JSON 载荷：按调用方语言出中/英，rule_id 保持稳定。
     _lang = (language or "zh").lower()
     for name in failed_steps:
         if name in reported_tools:
@@ -783,8 +653,8 @@ def _run_pipeline_impl(
                 category="unknown",
                 importance="high",
                 entries=[
-                    ReportEntry(
-                        level="error",
+                    LogEntry(
+                        level=LogLevel.ERROR,
                         file="",
                         line=1,
                         text=(
@@ -853,7 +723,7 @@ def _run_pipeline_impl(
     report = ParsedPipelineReport(
         schema_version=REPORT_SCHEMA_VERSION,
         generated_at=datetime.now(tz=UTC).isoformat(),
-        pytexmk_version=pytexmk_version,
+        caller_version=caller_version,
         jobname=jobname,
         root_file=root_file or "",
         auxdir=str(auxdir_path),
@@ -865,11 +735,13 @@ def _run_pipeline_impl(
         custom_fields={},
     )
 
-    if print_terminal:
-        pipeline_meta.render_ms = _render_summary_stage(
-            ignore_result.tool_reports,
-            ref_report,
-            jobname=jobname,
+    if print_terminal and summary_renderer is not None:
+        # 内部占位 jobname 只用于临时 auxdir，不能泄漏到摘要请求。
+        hint_jobname = None if jobname == "pytexlogs_default_job" else jobname
+        request = SummaryRenderRequest(
+            tool_reports=ignore_result.tool_reports,
+            ref_report=ref_report,
+            jobname=hint_jobname,
             root_file=root_file,
             text_len_fn=text_len_fn,
             language=language,
@@ -878,6 +750,9 @@ def _run_pipeline_impl(
             show_hints=show_hints,
             show_info=show_info,
         )
+        start = time.perf_counter()
+        summary_renderer(request)
+        pipeline_meta.render_ms = int((time.perf_counter() - start) * 1000)
 
     if write_report_file:
         _write_report_stage(

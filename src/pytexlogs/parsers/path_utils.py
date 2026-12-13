@@ -14,7 +14,7 @@ def resolve_relative_path(filename: str, root_file: str) -> str:
     root_dir = Path(root_file).parent
     try:
         return str((root_dir / filename).resolve())
-    except OSError, RuntimeError:
+    except (OSError, RuntimeError) as _exc:
         return filename
 
 
@@ -49,7 +49,7 @@ def resolve_relative_path_from(filename: str, root_file: str, source_hint: str |
         if candidate.exists():
             try:
                 return str(candidate.resolve())
-            except OSError, RuntimeError:
+            except (OSError, RuntimeError) as _exc:
                 return str(candidate)
 
     return str(dirs[0] / filename)

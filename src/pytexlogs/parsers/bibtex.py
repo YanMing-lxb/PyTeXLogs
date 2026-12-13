@@ -159,7 +159,7 @@ class BibtexParser(BaseLogParser):
         for m in error_aux_file_re.finditer(log_text):
             filename = self._resolve_aux_file(m.group(2))
             # 裸 ``---while reading file x.aux`` 的 group(1) 为空；直接入列会得到
-            # 空 message，既污染 JSON/CSV/SARIF，也让去重键退化。保留原始行。
+            # 空 message，既污染 JSON 报告，也让去重键退化。保留原始行。
             text = m.group(1).strip() or m.group(0).strip()
             self._add_entry(LogLevel.ERROR, filename, 1, text)
 

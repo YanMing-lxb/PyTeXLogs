@@ -335,8 +335,8 @@ class LatexLogParser(BaseLogParser):
 
         TeX 在 ``max_print_line``（默认 79 列）处强制换行，长绝对路径会在字符
         中间断开。旧实现里 ``file_stack_open_re`` 只能吃到前半段，于是条目定位
-        指向一个并不存在的路径（例如 ``C:\\...\\agent_mode\\works``），编辑器跳转、
-        SARIF 的 URI 与 diff 的文件聚合全部失效。
+        指向一个并不存在的路径（例如 ``C:\\...\\agent_mode\\works``），条目的文件
+        定位与 diff 的文件聚合全部失效。
 
         只处理同时满足下列条件的行，其余原样保留：
         该行**最后一个** ``(`` 之后没有 ``)``、行尾不是空白（TeX 折行必断在字符

@@ -2,10 +2,10 @@
 
 设计要点（DO NOT BREAK）
 ------------------------
-1. **一个项目一个文件**：``<auxdir>/.pytexmk_refcache.json``。PyTeXMK / PyTeXLogs
+1. **一个项目一个文件**：``<auxdir>/.pytexlogs-state.json``。库与上层调用方
    以及未来的第三方工具都写这一个文件，绝不新增第二个状态文件。
-2. **命名空间隔离**：每个写入者只拥有自己的顶层键（``pytexlogs`` / ``pytexmk``
-   / ...）。读-改-写（read-modify-write）保证不会覆盖别人的键。
+2. **命名空间隔离**：每个写入者只拥有自己的顶层键（``pytexlogs`` 与调用方
+   各自的命名空间）。读-改-写（read-modify-write）保证不会覆盖别人的键。
 3. **schema v3 严格模式**：旧版扁平格式（v2，顶层直接放 ``keys`` /
    ``key_counts``）不再兼容，读到即丢弃。这样文件结构只有一种形态，无需
    维护双写逻辑。
@@ -34,8 +34,8 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-#: 项目级状态文件名（所有工具共用这一个文件）
-PROJECT_STATE_FILENAME = ".pytexmk_refcache.json"
+#: 项目级状态文件名（库与上层调用方共用这一个文件）
+PROJECT_STATE_FILENAME = ".pytexlogs-state.json"
 
 #: 当前状态文件 schema 版本
 SCHEMA_VERSION = 3
@@ -60,11 +60,11 @@ def _is_legacy_version(version: Any) -> bool:
 class ProjectStateStore:
     """项目状态文件的读写门面：命名空间隔离 + 原子写 + 可选文件锁。
 
-    典型用法::
+    典型用法（调用方写自己的命名空间，库只拥有 ``pytexlogs`` 段）::
 
         store = ProjectStateStore(auxdir, jobname="main")
-        build = store.get_namespace("pytexmk").get("build", {})
-        store.update_namespace("pytexmk", build={"fingerprint": "..."})
+        section = store.get_namespace("caller").get("build", {})
+        store.update_section("caller", "build", fingerprint="...")
 
     ``jobname`` 目前只用于日志与将来的多主文件场景；状态文件本身按
     ``auxdir`` 定位，同一 auxdir 下的多个 jobname 共享一份文件、各自占一个键。
@@ -132,13 +132,6 @@ class ProjectStateStore:
             return namespace
         return {}
 
-    def get_build(self) -> dict[str, Any]:
-        """读取 PyTeXMK 的构建状态段（``pytexmk.build``）。"""
-        build = self.get_namespace("pytexmk").get("build")
-        if isinstance(build, dict):
-            return build
-        return {}
-
     def get_refs(self) -> dict[str, Any]:
         """读取 PyTeXLogs 的引用缓存段（``pytexlogs.refs``）。"""
         refs = self.get_namespace("pytexlogs").get("refs")
@@ -155,9 +148,13 @@ class ProjectStateStore:
         """
         return self._mutate(lambda state: self._merge_namespace(state, name, kwargs))
 
-    def update_build(self, **kwargs: Any) -> bool:
-        """更新 ``pytexmk.build`` 下的若干键（读-改-写全程在锁内完成）。"""
-        return self._update_section("pytexmk", "build", kwargs)
+    def update_section(self, namespace: str, section: str, **kwargs: Any) -> bool:
+        """更新 ``<namespace>.<section>`` 下的若干键（读-改-写全程在锁内完成）。
+
+        调用方用自己的命名空间名（库不规定其它工具的键名）；浅合并，
+        段内未提及的键原样保留。
+        """
+        return self._update_section(namespace, section, kwargs)
 
     def update_refs(self, **kwargs: Any) -> bool:
         """更新 ``pytexlogs.refs`` 下的若干键（读-改-写全程在锁内完成）。"""
@@ -170,20 +167,10 @@ class ProjectStateStore:
     def remove_namespace(self, name: str) -> bool:
         """删除某个命名空间，其它命名空间原样保留。
 
-        用于"清理辅助文件"这类场景：调用方只该丢掉自己的状态，不能连带
-        抹掉别的工具（例如 pytexlogs 的引用缓存）。
+        用于"清理辅助文件"这类场景：调用方只该丢掉自己的命名空间，不能连带
+        抹掉别的写入者（例如库自己的引用缓存段）。
         """
         return self._mutate(lambda state: state.pop(name, None))
-
-    def clear(self) -> bool:
-        """清空本工具（PyTeXMK）的状态；文件里已无其它工具数据时顺带删除文件。
-
-        0.6.1 起不再整份 ``unlink``：直接删文件会连带抹掉 ``pytexlogs.refs``
-        等别人的命名空间，与"多工具共享一个文件、各自只删自己命名空间"的规则冲突。
-        删除空文件与删命名空间放在同一把锁内完成，避免锁外读-判-删期间别人写入
-        的新命名空间被连带删除。
-        """
-        return self._mutate(lambda state: state.pop("pytexmk", None), prune=True)
 
     # ------------------------------------------------------------ 内部实现
 
@@ -193,9 +180,9 @@ class ProjectStateStore:
     def _update_section(self, namespace: str, section: str, updates: dict[str, Any]) -> bool:
         """更新 ``<namespace>.<section>`` 下的键；整段读-改-写都在锁内完成。
 
-        0.6.1 修复：旧实现先在锁外 ``get_build()/get_refs()`` 读一份快照再写回，
-        锁内重新 load 时会把这份**过期快照**合并进去，并发场景（``--watch`` 与
-        多个子项目、或 PyTeXMK + PyTeXLogs 同时写）会互相覆盖丢键。
+        0.6.1 修复：旧实现先在锁外读一份快照再写回，锁内重新 load 时会把
+        这份**过期快照**合并进去，并发场景（``--watch`` 与多个子项目、或多个
+        工具同时写）会互相覆盖丢键。
         """
 
         def _apply(state: dict[str, Any]) -> None:
@@ -242,8 +229,8 @@ class ProjectStateStore:
                 state = self.load()
                 if self._version_incompatible:
                     # 版本不符时 load() 返回空骨架；若照常写入，会把未来版本或
-                    # 其他工具写在同一文件里的命名空间整份覆盖（实测 v4 文件丢
-                    # pytexmk.build）。这里直接放弃本次写入，文件原样保留。
+                    # 其他写入者写在同一文件里的命名空间整份覆盖。这里直接放弃
+                    # 本次写入，文件原样保留。
                     logger.warning("状态文件 schema 版本不兼容，放弃写入以免覆盖: %s", self.path)
                     return False
                 mutator(state)

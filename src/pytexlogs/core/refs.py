@@ -136,7 +136,7 @@ class RefChangeTracker:
     def save_cache(self, keys: Iterable[str], key_counts: dict[str, int] | None = None) -> bool:
         """将引用键写入共享状态文件的 ``pytexlogs.refs`` 命名空间。
 
-        只更新本命名空间，PyTeXMK 写在 ``pytexmk.build`` 下的构建状态原样保留。
+        只更新本命名空间，其它写入者的状态段原样保留。
         键集合与计数都没变化时直接返回 ``True``，避免每次构建都 fsync 一次状态文件；
         锁超时/写入失败返回 ``False``（状态写入是降级路径，不抛异常）。
         """

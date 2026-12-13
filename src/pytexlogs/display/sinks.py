@@ -13,6 +13,7 @@ import sys
 from enum import StrEnum
 from typing import IO, Any
 
+from ..base.console import build_rich_console
 from ..core.level_meta import LEVEL_DISPLAY
 from .model import RenderLine, RenderSummary
 
@@ -37,7 +38,7 @@ def _auto_allows_color() -> bool:
         return False
     try:
         return sys.stdout.isatty()
-    except AttributeError, ValueError:
+    except (AttributeError, ValueError) as _exc:
         return False
 
 
@@ -86,21 +87,6 @@ class LoggerSink:
         getattr(self._logger, level)(line.plain)
 
 
-def _build_rich_console(*, width: int | None, force_terminal: bool) -> Any:
-    from rich.console import Console
-
-    return Console(
-        highlight=False,
-        markup=True,
-        soft_wrap=False,
-        # Windows 11 / Windows Terminal 支持 ANSI；rich 默认按 legacy Windows
-        # 控制台处理会直接剥掉颜色，必须显式关闭。
-        legacy_windows=False,
-        width=width,
-        force_terminal=force_terminal,
-    )
-
-
 def build_default_console(
     policy: ColorPolicy = ColorPolicy.AUTO,
     *,
@@ -120,7 +106,7 @@ def build_default_console(
         return PlainSink(file)
 
     try:
-        console = _build_rich_console(width=width, force_terminal=policy is ColorPolicy.ALWAYS)
+        console = build_rich_console(width=width, force_terminal=policy is ColorPolicy.ALWAYS)
     except Exception as exc:
         logger.debug("rich console build failed after %s, fallback to plain: %s", type(exc).__name__, exc)
         return PlainSink(file)

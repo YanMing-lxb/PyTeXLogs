@@ -244,7 +244,8 @@ class LogParserManager:
     ) -> list[ToolResultReport]:
         """与 :meth:`run` 同参数，但直接返回报告模型（CLI/写盘消费方用）。"""
         return [
-            result.to_report() for result in self.run(jobname, auxdir, steps, captured_outputs, root_file=root_file)
+            ToolResultReport._from_tool_result(result)
+            for result in self.run(jobname, auxdir, steps, captured_outputs, root_file=root_file)
         ]
 
     def run(

@@ -22,6 +22,7 @@ class LineKind(StrEnum):
     FOOTER = "footer"
     HEADER = "header"
     SEPARATOR = "separator"
+    NOTICE = "notice"
 
 
 @dataclass(slots=True)

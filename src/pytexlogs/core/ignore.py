@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from .models import ReportEntry, ToolResultReport
+from .models import LogEntry, ToolResultReport
 from .stats import recompute_stats
 
 __all__ = ["apply_ignore"]
@@ -55,12 +55,12 @@ def _file_matches(pattern: str, raw: str | None, *, basename_only: bool) -> bool
         return True
     try:
         return Path(posix).match(pattern)
-    except ValueError, OSError:
+    except (ValueError, OSError) as _exc:
         return False
 
 
 def _rule_id(
-    entry: ReportEntry,
+    entry: LogEntry,
     report: ToolResultReport,
     language: str,
     target_ids: frozenset[str],
@@ -94,14 +94,14 @@ def _rule_id_cached(
     target_ids: frozenset[str],
 ) -> str | None:
     """按条目内容缓存首个命中的规则 id；真实日志里同一条警告常重复出现。"""
-    from ..hints import _rule_id_for_text
+    from .hints import _rule_id_for_text
 
     if error_pos_text and error_pos_text not in text:
         text = f"{text}\n{error_pos_text}"
     return _rule_id_for_text(text, target_ids, tool_name=tool_name)
 
 
-def _preconditions_match(entry: ReportEntry, report: ToolResultReport, prepared: _PreparedRule) -> bool:
+def _preconditions_match(entry: LogEntry, report: ToolResultReport, prepared: _PreparedRule) -> bool:
     """只检查非 rule 条件，用于推迟昂贵的 hint 规则识别。"""
     rule = prepared.source
     if rule.tool and (report.tool_name or "").lower() != rule.tool.lower():
@@ -116,7 +116,7 @@ def _preconditions_match(entry: ReportEntry, report: ToolResultReport, prepared:
 
 
 def _matches(
-    entry: ReportEntry,
+    entry: LogEntry,
     report: ToolResultReport,
     prepared: _PreparedRule,
     entry_rule_id: str | None,
@@ -157,7 +157,7 @@ def apply_ignore(
     counts = [0] * len(rules)
     filtered: list[ToolResultReport] = []
     for report in results:
-        kept: list[ReportEntry] = []
+        kept: list[LogEntry] = []
         for entry in report.entries:
             entry_rule_id = None
             if rule_based and (always_rule or any(_preconditions_match(entry, report, rule) for rule in rule_based)):

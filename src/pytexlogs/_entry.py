@@ -1,7 +1,7 @@
 """CLI 轻量启动器：先处理 ``--version``，再为其余命令开启 PEP 810 惰性导入。
 
 `pytexlogs --version` 只需要版本号，因此这里在导入 ``cli.main`` 之前就直接输出，
-把这条路径的导入面压缩到 ``pytexlogs`` + ``pytexlogs.version``。
+把这条路径的导入面压缩到 ``pytexlogs`` + ``pytexlogs.base.version``。
 
 其余命令在 ``sys.set_lazy_imports("all")`` 下运行：模块顶层的 ``import`` 会被
 推迟到真正访问属性时执行，从而让 ``--help``、``check`` 这类命令不必为用不到的
@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import sys
 
-from .version import __version__
+from .base.version import __version__
 
 __all__ = ["main"]
 
@@ -30,7 +30,7 @@ def _enable_lazy_imports() -> bool:
         return False
     try:
         setter("all")
-    except ValueError, TypeError:  # pragma: no cover - 解释器接口变动
+    except (ValueError, TypeError) as _exc:  # pragma: no cover - 解释器接口变动
         return False
     return True
 

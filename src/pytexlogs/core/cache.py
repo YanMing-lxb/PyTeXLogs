@@ -16,6 +16,24 @@
 开关：``PYTEXLOGS_NO_CACHE=1`` 关闭；``PYTEXLOGS_CACHE_DIR`` 覆盖缓存目录；
 ``PYTEXLOGS_CACHE_MIN_KB`` 设置写缓存的最小日志体积（默认 128 KB，读取不受限）；
 ``PYTEXLOGS_CACHE_MAX_MB`` 设置缓存总体积上限（默认 64 MB，0 表示不限制）。
+
+## 解析器缓存标记审计（单一事实源在各 parser 类的 ``cacheable`` 属性）
+
+| 解析器 | cacheable | 依据 |
+| --- | --- | --- |
+| ``LatexLogParser`` | True | 结果只取决于主日志文本 |
+| ``MakeindexParser`` | True | 结果只取决于 ``.ilg`` 日志文本 |
+| ``NomenclParser`` | True | 结果只取决于 ``.nlg`` 日志文本 |
+| ``BibtexParser`` | False（显式） | 按 root_file / 日志同目录探测 ``.aux`` / ``.blg`` 兄弟文件 |
+| ``BiberParser`` | False（默认） | 读取同目录 ``.bcf`` XML 提取 citekey |
+| ``GlossariesParser`` | False（默认） | 按日志后缀区分 ``.glg`` / ``.ilg`` 兄弟日志 |
+| ``AsymptoteParser`` | False（默认） | 保守关闭；确认纯文本型后可翻转 |
+| ``MintedParser`` | False（默认） | 保守关闭；确认纯文本型后可翻转 |
+| ``PythontexParser`` | False（默认） | 保守关闭；确认纯文本型后可翻转 |
+| ``XindyParser`` | False（默认） | 保守关闭；确认纯文本型后可翻转 |
+
+进程内 memo 只对 ``cacheable=True`` 的解析器生效：键含解析器、路径、root_file、
+size、mtime_ns 与内容指纹，仅本进程生命周期，不写盘；开关与磁盘缓存一致。
 """
 
 from __future__ import annotations
@@ -30,7 +48,7 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import Any
 
-from ..version import __version__
+from ..base.version import __version__
 from .models import LogEntry, ParsedLog, level_from_value
 
 logger = logging.getLogger(__name__)
@@ -100,6 +118,71 @@ def _ledger_sync(directory: Path) -> None:
     _ledger[_ledger_key(directory)] = (count, total)
 
 
+#: 进程内 memo：同一构建重复解析同一未改动日志时，免去二次读盘 + 解析。
+#: 只在内存，不写盘；键与磁盘签名同样包含 size/mtime_ns/内容指纹。
+_MEMO: dict[tuple[str, str, str, int, int, str], ParsedLog] = {}
+_MEMO_MAX = 256
+
+
+def _memo_key(
+    path: Path,
+    root_file: str,
+    parser_id: str,
+    stat_result: os.stat_result,
+    fingerprint: str,
+) -> tuple[str, str, str, int, int, str]:
+    return (
+        parser_id,
+        str(path.resolve()),
+        root_file,
+        stat_result.st_size,
+        stat_result.st_mtime_ns,
+        fingerprint or "",
+    )
+
+
+def memo_load(
+    path: str | Path,
+    *,
+    root_file: str,
+    parser_id: str,
+    stat_result: os.stat_result | None,
+    fingerprint: str | None = None,
+) -> ParsedLog | None:
+    """进程内 memo 读取；未命中、缓存关闭或 stat 缺失都返回 ``None``。"""
+    if not cache_enabled() or stat_result is None:
+        return None
+    try:
+        key = _memo_key(Path(path), root_file, parser_id, stat_result, fingerprint or "")
+    except OSError:
+        return None
+    return _MEMO.get(key)
+
+
+def memo_store(
+    path: str | Path,
+    *,
+    root_file: str,
+    parser_id: str,
+    result: ParsedLog,
+    stat_result: os.stat_result | None,
+    fingerprint: str | None = None,
+) -> None:
+    """写入进程内 memo；超限时按插入顺序淘汰最旧的一条。失败静默忽略。"""
+    if not cache_enabled() or stat_result is None:
+        return
+    try:
+        key = _memo_key(Path(path), root_file, parser_id, stat_result, fingerprint or "")
+    except OSError:
+        return
+    if len(_MEMO) >= _MEMO_MAX:
+        try:
+            _MEMO.pop(next(iter(_MEMO)))
+        except StopIteration:
+            return
+    _MEMO[key] = result
+
+
 def _cached_line(raw: Any) -> int:
     """缓存里的 ``line`` 原样转整数；只有缺失/非法值才回落到 1。
 
@@ -110,7 +193,7 @@ def _cached_line(raw: Any) -> int:
         return 1
     try:
         return int(raw)
-    except TypeError, ValueError:
+    except (TypeError, ValueError) as _exc:
         return 1
 
 
@@ -120,7 +203,7 @@ def _cached_optional_int(raw: Any) -> int | None:
         return None
     try:
         return int(raw)
-    except TypeError, ValueError:
+    except (TypeError, ValueError) as _exc:
         return None
 
 
@@ -394,6 +477,7 @@ def clear_cache() -> int:
             entry.unlink(missing_ok=True)
             removed += 1
         _ledger.clear()
+        _MEMO.clear()
     except OSError:
         return removed
     return removed

@@ -1,27 +1,23 @@
-"""PyTeXLogs 高阶便捷函数（5 个 one-liner 公共 API）。
+"""PyTeXLogs 高阶便捷函数（4 个 one-liner 公共 API）。
 
 面向新用户的「1 行代码用起来」快速入口：
   - parse_log_file(path) / parse_log_text(text)：一键解析单个日志；
-  - parse_auxdir(jobname, auxdir)：一键跑整个 latexmk/PyTeX 辅助目录；
-  - filter_severity(entries, min_level=WARNING)：按严重度裁剪日志条目；
-  - aggregate_stats(obj, group_by="category")：聚合统计，直接给直方图/CSV 报表用。
+  - parse_auxdir(jobname, auxdir)：一键跑整个 latexmk 等 LaTeX 构建工具的辅助目录；
+  - filter_severity(entries, min_level=WARNING)：按严重度裁剪日志条目。
 
 0.6.1 起，"step/后缀 → 解析器"的映射只由 :class:`LogParserRegistry` 维护，
 本模块不再自带第二份 ``_ENGINE_DEFAULT_PARSER`` 表（历史问题是两表漂移，
 `engine="asy"` 会静默回退到 LaTeX 解析器并返回空结果）。
 """
 
-from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Literal, overload
 
 from .core.manager import LogParserManager, ToolResult
-from .core.models import BaseLogParser, LogEntry, LogLevel, ParsedLog, ParsedPipelineReport
+from .core.models import BaseLogParser, LogEntry, LogLevel, ParsedLog, meets_level
 from .core.registry import LogParserRegistry
 
 __all__ = [
-    "aggregate_stats",
     "filter_severity",
     "parse_auxdir",
     "parse_log_file",
@@ -145,67 +141,6 @@ def filter_severity(
 
     顺序按 :class:`LogLevel` 的 severity：
     ``ERROR < WARNING < INFO < TYPESET < FONT < GRAPHIC < PAGE``。
+    阈值口径统一走 :func:`core.models.meets_level`。
     """
-    return [e for e in entries if not (min_level < e.level)]
-
-
-@overload
-def aggregate_stats(
-    obj: list[ToolResult] | ParsedPipelineReport,
-    *,
-    group_by: Literal["category"] = "category",
-) -> dict[str, int]: ...
-
-
-@overload
-def aggregate_stats(
-    obj: list[ToolResult] | ParsedPipelineReport,
-    *,
-    group_by: Literal["level"],
-) -> dict[str, int]: ...
-
-
-@overload
-def aggregate_stats(
-    obj: list[ToolResult] | ParsedPipelineReport,
-    *,
-    group_by: Literal["parser"],
-) -> dict[str, int]: ...
-
-
-def aggregate_stats(
-    obj: list[ToolResult] | ParsedPipelineReport,
-    *,
-    group_by: Literal["category", "level", "parser"] = "category",
-) -> dict[str, int]:
-    """对一组 ToolResult 或整个 ParsedPipelineReport 聚合统计。
-
-    group_by="category" → key 是 category（bibliography/index/code/...），value 是条目数
-    group_by="level" → key 是 level.value（error/warning/typesetting/...），value 是条目数
-    group_by="parser" → key 是 tool_name（pdflatex/bibtex/...），value 是条目数
-    """
-    if isinstance(obj, ParsedPipelineReport):
-        raw_results: list[Any] = list(obj.tool_results or [])
-    else:
-        raw_results = list(obj)
-    if group_by not in ("category", "level", "parser"):
-        raise ValueError(f"未知 group_by={group_by!r}；可选：category/level/parser")
-    counter: Counter[str] = Counter()
-    for r in raw_results:
-        cat = getattr(r, "category", None) or "unknown"
-        tname = getattr(r, "tool_name", None) or "unknown"
-        entries = getattr(r, "entries", [])
-        if group_by == "category":
-            counter[cat] += len(entries)
-        elif group_by == "parser":
-            counter[tname] += len(entries)
-        elif group_by == "level":
-            for e in entries:
-                lvl = getattr(e, "level", "info")
-                if hasattr(lvl, "value"):
-                    counter[str(lvl.value)] += 1
-                else:
-                    counter[str(lvl)] += 1
-        else:
-            raise ValueError(f"未知 group_by={group_by!r}；可选：category/level/parser")
-    return dict(counter)
+    return [e for e in entries if meets_level(e, min_level)]
