@@ -21,7 +21,7 @@ from utils import PerformanceTracker, console, delete_file_glob, delete_folder, 
 
 
 def _get_version() -> str:
-    version_file = SRC_DIR / "version.py"
+    version_file = SRC_DIR / "base" / "version.py"
     if not version_file.exists():
         raise FileNotFoundError(f"文件 {version_file} 不存在")
     content = version_file.read_text(encoding="utf-8")

@@ -57,7 +57,7 @@ where = ["src"]
 pytexlogs = ["py.typed"]
 
 [tool.setuptools.dynamic]
-version = { attr = "pytexlogs.version.__version__" }
+version = { attr = "pytexlogs.base.version.__version__" }
 
 [tool.ruff]
 line-length = 120
@@ -67,7 +67,7 @@ target-version = "py315"
 # 显式锁定规则集：ruff >=0.13 起未配置 select 时默认启用「全部规则」，
 # 升级 ruff 会在毫无代码改动的情况下突然冒出上百条告警。这里固定为
 # 「默认 E4/E7/E9 + F + W + 导入排序 I + pyupgrade UP + bugbear B」这一组，
-# 与 PyTeXMK 保持完全一致，保证两个库的检查口径统一。
+# 与上层调用方仓库保持同一规则集，保证检查口径统一。
 # E501 不在启用集合内：行宽由 formatter 统一处理，lint 阶段不报行宽。
 select = ["E4", "E7", "E9", "F", "W", "I", "UP", "B"]
 
@@ -78,12 +78,6 @@ known-third-party = ["rich"]
 [tool.ruff.format]
 # 默认 auto 会沿用文件原有行尾，Windows 上会把 CRLF 写进工作区；这里固定 LF。
 line-ending = "lf"
-
-[[tool.uv.index]]
-name = "pypi"
-url = "https://pypi.tuna.tsinghua.edu.cn/simple/"
-publish-url = "https://upload.pypi.org/legacy/"
-default = true
 
 [dependency-groups]
 dev = [

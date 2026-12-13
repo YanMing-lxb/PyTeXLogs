@@ -97,7 +97,7 @@ def _ensure_big_log() -> Path:
 
 def _version() -> str:
     """从源码读版本号，避免为此导入整个包。"""
-    version_file = ROOT / "src" / "pytexlogs" / "version.py"
+    version_file = ROOT / "src" / "pytexlogs" / "base" / "version.py"
     for line in version_file.read_text(encoding="utf-8").splitlines():
         if line.startswith("__version__"):
             return line.split("=", 1)[1].strip().strip("\"'")
