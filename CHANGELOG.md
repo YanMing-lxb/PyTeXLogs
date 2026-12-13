@@ -1,29 +1,129 @@
 # Changelog
 
-## Unreleased
+## v0.6.7 - 2026-12-13
 
-> 显示层分层重构：渲染模型 / 纯渲染器 / 输出终端彻底拆开，去除模块级全局控制台。
+> **破坏性变更（breaking）**：本轮收敛为单一 `LogEntry` 模型、报告 schema 升至 4，
+> 去掉库对上层调用方工具的品牌耦合与专用状态 helper；公共 API 有删有改
+> （见「破坏性变更」一节）；版本号定为 0.6.7。
+> 本批次砍掉副产品与附属命令、定型报告 schema 4，并按
+> `base / config / core / parsers / display / exporters / cli` 分层重组。
+
+### 本次重构收敛（P1–P5）
+
+- **砍掉 CSV / SARIF 导出**：`to_csv`、`to_sarif`、`--format csv|sarif`、SARIF
+  rule-style 参数与对应 exporter 全部移除；结构化导出只保留 JSON（`to_json`）。
+- **砍掉附属命令与 editor 跳转**：删除 `cache info/clear`、`doctor`、`completion`、
+  `demo` 子命令与库内演示入口；删除 `format_editor_jumps` / `log_editor_jumps` 与
+  `--open` / `--editor` 编辑器跳转链路。
+- **单一 `LogEntry` 模型**：移除旧报告层条目模型及其双向转换；条目容器统一持有
+  `LogEntry`，报告视图（`sorted_entries` / `entries_by_level` / `grouped_by_tool` /
+  `iter_entries`）产出的元素均为 `LogEntry`。
+- **报告 schema 升至 4，旧格式拒绝回读**：`REPORT_SCHEMA_VERSION = 4`；缺
+  `schema_version`、版本过旧、顶层非对象、缺少 `tool_results` 或 `export --format json`
+  的列表形状直接抛 `ParseError`，不写迁移层；高于当前版本只给警告。
+- **分层重组**：新增 `base/`（异常基类、版本、语言上下文、可选 console 构造）；
+  `config/` 拆为 `model` / `schema` / `loader`；`core/` 模块归位（`parse_cache.py` →
+  `cache.py`、`reftracker.py` → `refs.py`、顶层 `hints.py` → `core/hints.py`）；
+  `exporters/json.py` 为唯一 JSON 出口（`full` / `issue` 两视图）。
+- **模块迁移**：版本模块迁至 `base/version.py`；`__version__` 顶层公共名不变。
+- **去调用方品牌耦合**：状态文件 `PROJECT_STATE_FILENAME` 由 `.pytexmk_refcache.json`
+  改为 `.pytexlogs-state.json`（旧文件不自动迁移/删除）；未显式传 `report_path` 时默认报告
+  由 `{jobname}.pytexmk-report.json` 改为 `{jobname}.pytexlogs-report.json`；库自身版本仍写在
+  报告 JSON 的 `pytexlogs_version`，不再借用调用方版本位。
+
+### 领域提升与 CLI 拆分（follow-up）
+
+- **领域逻辑提升到 core**：`core/report` 提供 `entry_key` / `filter_against_baseline` /
+  `assemble_report`；新增 `core/budget.py`（`evaluate_budget` + 冻结小数据类
+  `BudgetViolation`，纯函数只评估超限，不打印、不返回退出码，规格非法抛 `ValueError`）、
+  `core/paths.py`（目录扫描与 jobname / 主文件 / auxdir 推导纯函数）；`core/fls` 新增
+  `collect_fls_missing` 汇总各报告 `.fls` 的缺失 INPUT / OUTPUT。
+- **CLI 按命令拆分**：`cli/commands/` 下 `check` / `summary` / `export` / `explain` /
+  `diff` 各自暴露 `run(args, lang)`；共享「收集 → 基线 → ignore → severity」管线在
+  `cli/_pipeline.py`，文本 / JSON 渲染在 `cli/_summary.py`，argv 与配置优先级、退出码
+  判定在 `cli/_adapters.py`；`main.py` 只负责引导、配置回填与路由兜底。
+- **测试改打 core seam**：移除对 `cli.main` 下划线私有符号的导入，以及
+  `sys.modules["pytexlogs.cli.main"].<私有名>` 模块补丁；预算 / 统计 / 基线键 / 路径
+  发现改为直接断言 core 领域结果。
+- **状态存储测试与文档同步**：状态存储测试全量重写为通用命名空间口径；README /
+  README.en / api-guide / playbook 中旧文件名、旧字段名与旧优先级链表述更新；过期规划文档
+  （refactor-plan、ownership-boundary、性能基线记录）加注后续状态，不再与源码矛盾。
+- **core 不再反向依赖 display**：`run_pipeline` 新增可选 `summary_renderer` 回调，
+  core 只把摘要数据 / 配置封装为 `SummaryRenderRequest` 传给回调，不再惰性
+  `import display.printer`；未注入回调时不渲染、`render_ms` 保持 0。`print_terminal`
+  保留为旧调用兼容形参，是否真正出摘要取决于是否注入回调。
+- **内部清理**：`cli.main` 直引 `bootstrap.configure_logging`（移除私有别名）；
+  commands 下指向 core 的三点相对导入改为绝对路径；多异常捕获统一加括号；CI 门禁
+  退出码只留在 `check`，`summary` / `export` 恒返回 0。
 
 ### 破坏性变更（Python 层接口）
 
 - **`print_summary` 返回值改为 `RenderSummary`**：不再返回拼接后的字符串；纯文本用
   `format_summary_plain(summary)`，markup 源串用 `format_summary_markup(summary)`。
 - **删除旧入口**：`show_log_entries`、`print_report_summary` 不再提供；任意受支持的
-  记录类型（`ParsedLog` / `ToolResultReport` / `ToolResult` / `LogEntry` / `ReportEntry`
+  记录类型（`ParsedLog` / `ToolResultReport` / `ToolResult` / `LogEntry`
   或列表）统一走 `render_summary` / `print_summary`。
-- **控制台不再有模块级全局**：删除 `_RICH_CONSOLE` 缓存、`_FallbackConsole` 与私有
-  临时接管槽位；控制台只能由调用方注入，或由 `build_default_console` 按策略当场创建。
+- **控制台不再持有模块级全局**：控制台只能由调用方注入，或由 `build_default_console`
+  按策略当场创建；不再保留任何模块级控制台属性或 setter。
+- **版本字段更名 `caller_version`**：管线/报告元数据的 `pytexmk_version` 更名为
+  `caller_version`，未注入默认 `"unknown"`；旧 JSON 残留的 `pytexmk_version` 键进入
+  `custom_fields`，不做读取兼容层。
+- **删除调用方专用状态 helper**：`ProjectStateStore.get_build()` / `update_build(...)` /
+  `clear()` 移除；改用通用 `get_namespace(name)` / `update_namespace(name, **kwargs)` /
+  `update_section(namespace, section, **kwargs)` / `remove_namespace(name)`。
+- **删除引擎 `project_config` 兼容通道**：`run_pipeline(project_config=...)` 形参与
+  `_project_config_values()` 整体移除；配置文件规则由 `load_config()` 经
+  `Config.pipeline_kwargs()` 折成 `ignore_specs` 等显式入参传入。
+- **消费方依赖下限**：依赖本库新接口（`report_to_issues` / `iter_entries` /
+  `sorted_entries` 等）的下游应把下限钉到 `pytexlogs>=0.6.7`；旧 0.6.6 的 PyPI wheel
+  不含这些接口。PyTeXMK 一侧的依赖下限抬升作为发版后的独立 follow-up。
 
 ### 新增公共 API
 
 - `render_summary(records, ...) -> RenderSummary`：纯渲染器，分组、折行、截断、配色标记
   全部算成 `RenderLine`，不打印、不碰控制台。
-- `RenderSummary` / `RenderLine` / `LineKind`：渲染模型数据结构。
+- `RenderSummary` / `RenderLine` / `LineKind`：渲染模型数据结构（`LineKind.NOTICE`
+  用于诊断不完整/不可用提示行）。
 - `ColorPolicy`（`AUTO` / `ALWAYS` / `NEVER`）、`build_default_console(policy, ...)`、
   `ConsoleSink` / `PlainSink` / `LoggerSink`：输出终端适配器。
 - `format_summary_plain(summary)` / `format_summary_markup(summary)`。
 - `ParseError`（`ValueError` 子类）：解析/反序列化阶段的预期内失败（基线/报告结构非法等）；既有 `except ValueError` 调用方无需改动，编程错误仍为 `TypeError`。
-- `format_summary_ansi(summary, *, color=True)`：把摘要拼成带 ANSI 转义色的字符串；`color=False` 或 rich 不可用时退回纯文本。
+- `format_summary_ansi(summary, *, color=True, console=None)`：把摘要拼成带 ANSI 转义色的字符串；`color=False` 或 rich 不可用时退回纯文本；注入 `console` 时行直接交由该 console 输出，颜色策略由调用方 console 决定，库不再套用 `NO_COLOR`/`FORCE_COLOR`/TTY 探测，返回空串。
+- **等级语义常量**：`LEVEL_ORDER`（与 `LogLevel` severity 顺序一致：ERROR → WARNING →
+  INFO → TYPESET → FONT → GRAPHIC → PAGE）、`LEVEL_NAME`、`LEVEL_LABEL`（短标签，如
+  `error → 错误`）；`LevelMeta` 新增 `short_label` 与可选 `theme_key`（`error`/
+  `warning`/`info` 对应外部 Theme 键，其余为 `None`，内置色值保留为回退）。
+- **报告条目标准视图**：`ToolResultReport.entries_by_level()` / `sorted_entries()`；
+  `ParsedPipelineReport.grouped_by_tool()` / `parsed_logs()`（按工具还原 `ParsedLog`
+  列表）/ `iter_entries()`（产出 `(ToolResultReport, LogEntry)`）/ `sorted_entries()` /
+  `entries_by_level()`。
+- **issue 序列化**：`entry_to_dict(entry, view="issue")`（固定
+  `level/file/line/text/rule_id`，文本单行归一，rule_id 为空省略键）；
+  `report_to_issues(obj, *, max_entries=None, min_level=None)` 接受
+  `ParsedPipelineReport` / `ToolResultReport` / `ToolResult` / `ParsedLog` /
+  `LogEntry` 或列表，排序后截断，`min_level` 复用 severity 口径。
+- **配置归一与发现**：`Config.ignore_specs`（= `ignore` 别名）、`Config.pipeline_kwargs()`
+  （把 `ignore/lang/width/max_entries` 映射为 pipeline 入参，未配置键不写入）、
+  `Config.unsupported_fields()`；`find_config_file(cwd=None)` 按父目录链发现配置文件
+  （遇 `.git` 停止，排除无 `[tool.pytexlogs]` 的 `pyproject.toml`）。
+- **元数据派生访问器**：`PipelineMeta.is_available` / `is_complete` /
+  `parse_failure_steps()` / `parse_failures_text()`；`ParseFailure.short_text()`；
+  `ParsedPipelineReport.is_available` / `is_complete` 直通委托。
+- **诊断提示同源构造**：`format_diagnostic_notice(report, *, language=None)` 与
+  `render_diagnostic_notice(...) -> list[RenderLine]`；日志不可用/不完整、解析失败步骤、
+  构建结局提示由库统一生成，中英双语。
+- **进程内缓存 memo**：磁盘缓存之外加一层进程内 FIFO memo（上限 256 条，core 内部
+  使用，不进顶层公共 API），随 `PYTEXLOGS_NO_CACHE=1` 一并关闭；`clear_cache()` 同时清空。
+- `REPORT_FILENAME_TEMPLATE`（`core.models`）：默认报告文件名模板
+  `{jobname}.pytexlogs-report.json`，与 `PROJECT_STATE_FILENAME` 一样单点定义；调用方拼
+  默认报告路径时复用该常量，不各自写死文件名。
+
+### 已知限制（后续 follow-up）
+
+- **FONT / GRAPHIC / PAGE 分组暂未由内置 parser 产出**：三个等级的元数据、过滤桶与
+  英文映射齐备，但当前内置规则只产出 error / warning / info / typesetting；字体、图形、
+  页面类条目仍按 parser 既定等级落在 INFO/WARNING，尚未按 hint `kind` 升到对应分组。
+  规则到等级的映射口径需后续单独确认后再接。
 
 ### 健壮性、效率与终端体验
 
@@ -31,16 +131,20 @@
 - **类型化异常**：基线形状非法（缺 `tool_results`/`results`、`results` 非数组、数组项非对象）由裸 `ValueError` 归为 `ParseError`；CLI 退出码与 `ParseFailure` 汇总结构不变。
 - **效率**：解析缓存改为进程内记账阈值淘汰（达文件数 / 字节上限才真实扫描 stat）；jobname `.tex` 候选 `main.tex` 优先；hints 原始匹配结果按 `tool_name` 维度 LRU 缓存。
 - **降级留痕**：缓存/报告/rich 探测/shlex 分词/bcf 解析等可选路径失败补 debug 日志，不再静默吞掉。
-- **终端色板**：对齐 PyTeXMK 基础 ANSI 命名色（red/yellow/blue/cyan/green/dim），等级符号 `[E]/[W]/[I]/...` 与 `+--`、`↳`、`·`、`-->` 版式不变；纯文本 PlainSink 与 JSON/CSV/SARIF 仍零 ANSI。
+- **终端色板**：基础 ANSI 命名色（red/yellow/blue/cyan/green/dim），等级符号 `[E]/[W]/[I]/...` 与 `+--`、`↳`、`·`、`-->` 版式不变；纯文本 PlainSink 与 JSON、`--output` 落盘路径仍零 ANSI。
 
 ### 内部收敛
 
-- 等级展示元数据（标题、符号、标题色、logger 等级、色板）集中到 `core/level_meta.py`，
+- 等级展示元数据（标题、短标签、符号、标题色、logger 等级、色板、主题键）集中到 `core/level_meta.py`，
   formatter 只消费；新增等级只改一处。
-- `ReportEntry.from_log_entry` + 统一的 `fill_report_rule_ids` 取代 engine 内重复的
-  条目转换与 rule_id 回退；转换点只留在 models.py。
+- 单一 `LogEntry` 模型下，`fill_report_rule_ids` 统一在 models.py 回填条目 `rule_id`，
+  engine 不再重复条目转换与 rule_id 回退。
 - CLI 文本摘要改为 renderer + sink 分派，移除私有控制台接管段；非 text 格式与落盘
   路径仍零 ANSI。
+- 配置归一、报告视图、issue 序列化、元数据派生与诊断提示均收口到库侧；`PipelineOptions`、
+  `_ParseStageResult`、`_run_pipeline_impl` 及 `sinks` 内部构造保持内部实现，不进顶层公共 API。
+- 解析缓存审计表落进 `core/cache.py` docstring：逐 parser 标注开缓存/显式关闭/
+  保守关闭及原因；memo 与磁盘缓存共用同一套关闭开关与失效口径。
 - 测试补纯渲染器逐行快照、sink 策略矩阵（NEVER / ALWAYS / AUTO，含 NO_COLOR /
   FORCE_COLOR / 非 TTY / TERM=dumb）、plain 隔离、logger 等级映射与并发隔离用例。
 

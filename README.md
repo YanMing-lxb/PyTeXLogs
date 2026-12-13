@@ -2,14 +2,14 @@
 
 **LaTeX 工具链日志解析库** · 零硬依赖 · 可嵌入任意 Python 工具链 · 同时提供 CLI 与公共 API
 
-PyTeXLogs v0.6.6 解析 LaTeX（pdflatex / xelatex / lualatex）、BibTeX、Biber、
+PyTeXLogs v0.6.7 解析 LaTeX（pdflatex / xelatex / lualatex）、BibTeX、Biber、
 Makeindex / xindy、Glossaries、Nomencl、PythonTeX、Minted、Asymptote 等工具的日志，
-产出结构化条目、可执行建议与 JSON / CSV / SARIF 报告。
+产出结构化条目、可执行建议与 JSON 报告。
 
 ## 目录
 
 - [安装](#安装)
-- [应用价值 · 6 大场景](#应用价值--6-大场景)
+- [应用价值](#应用价值)
 - [快速开始](#快速开始--3-段复制粘贴)
   - [3.1 解析单个日志并打印摘要](#31-解析单个日志并打印摘要)
   - [3.2 CLI 一行使用](#32-cli-一行使用)
@@ -19,7 +19,7 @@ Makeindex / xindy、Glossaries、Nomencl、PythonTeX、Minted、Asymptote 等工
 - [库级 vs CLI 摘要默认值](#库级-vs-cli-摘要默认值)
 - [公共 API 索引](#公共-api-索引)
 - [插件化 · Entry Point 扩展](#插件化--entry-point-扩展)
-- [CI · SARIF 上传告警示例](#ci--sarif-上传告警示例)
+- [包内分层](#包内分层)
 - [链接](#链接)
 
 ## 安装
@@ -38,16 +38,16 @@ uv add pytexlogs[rich]
 uv tool install --python 3.15 pytexlogs
 ```
 
-## 应用价值 · 6 大场景
+## 应用价值
 
 | 场景 | 目标用户 | 今日痛点 | PyTeXLogs 的解法 |
 |---|---|---|---|
-| **IDE / 编辑器集成** | VS Code LaTeX Workshop / Neovim 用户 | 错误解析散落在各插件的正则里，易漏、不一致 | `parse_log_file` + `format_editor_jumps` 直接产出 `file:line:message` |
-| **CI 质量门禁** | 科研论文仓库 / 团队文档 | CI 日志长，错误沉底；无 Code Scanning 告警 | CLI 导出 SARIF → `github/codeql-action/upload-sarif` 可视化 |
 | **本地 CLI 诊断** | 普通 LaTeX 作者 | `pdflatex` 输出几百行，错误在末尾 | `pytexlogs check main.log` 一行摘要 + Hint，退出码=1 |
-| **工具链二次开发** | latexmk / tectonic / arara 封装者 | 已有工具不诊断，重写 10 套 parser 成本高 | `parse_auxdir` 一行拿全结果 + `aggregate_stats` 直方图 |
-| **批量教学报表** | LaTeX 课程助教 | 批改几十个作业日志，人工统计耗时 | `pytexlogs export --format csv ./logs -o report.csv` 一键汇总 |
+| **工具链二次开发** | latexmk / tectonic / arara 封装者 | 已有工具不诊断，重写 10 套 parser 成本高 | `parse_auxdir` 一行拿全结果，`run_pipeline` 一体化到报告 |
+| **CI 质量门禁** | 科研论文仓库 / 团队文档 | CI 日志长，错误沉底 | `check --max-warnings` / `--max-non-error` / `--max-rule` 预算门禁，`diff` 盯回归 |
+| **递归批量诊断** | 多子项目仓库 | 手工逐目录跑编译日志 | `check --recursive` 只进入含 `.log/.tex` 的目录，多 job 分组汇总 |
 | **插件化扩展** | 自定义工具开发者 | 缺少 ChkTeX / lacheck 等专属 parser | Entry Point 机制：`[project.entry-points."pytexlogs.parsers"]` 自动注册 |
+| **构建工具集成** | 构建器 / 编辑器宿主 | 需要结构化条目而不是终端文本 | 库级 API 直接返回 `ParsedPipelineReport` / `LogEntry`，可自行排版 |
 
 ## 快速开始 · 3 段复制粘贴
 
@@ -58,14 +58,13 @@ from pytexlogs import format_summary_plain, parse_log_file, print_summary
 
 parsed = parse_log_file("tests/fixtures/sample.log")
 print(f"错误 {len(parsed.errors)} 条，警告 {len(parsed.warnings)} 条")
-summary = print_summary([parsed], use_logger=False, non_quiet=True)
+summary = print_summary([parsed])
 print(format_summary_plain(summary))
 ```
 
 输出：
 
 ```
-错误 3 条，警告 0 条
 ============================== 错误汇总 · 3 ==============================
 +-- [一般编译] · 3 -------------------------------------------------------
     [E] article.cls:5 --> Undefined control sequence.
@@ -81,7 +80,7 @@ print(format_summary_plain(summary))
 版式默认固定 74 列；窄终端或嵌入宿主工具时可传 `width=`（CLI 用 `--width`）覆盖，
 折行续行会与首行正文起始列对齐。缩进统一为 0/4/8 三档：分组标题与分隔线在 0 列，
 条目/参考文献键/统计行在 4 列，`↳` hint 与 `$` 命令在 8 列；页脚是独立块，
-由一条分隔线加 `下一步：` 引出。PyTeXMK 可直接调用
+由一条分隔线加 `下一步：` 引出。嵌入的上层工具可直接调用
 `run_pipeline(..., summary_width=80)` 或 `print_summary(..., width=80)`。
 
 ### 3.2 CLI 一行使用
@@ -96,17 +95,14 @@ pytexlogs check build/main.log --width 60
 # 英文摘要
 pytexlogs summary ./main.log --lang en
 
-# 强制彩色（默认 auto：只在 TTY 上色；--output/JSON/CSV/SARIF 始终纯文本）
+# 强制彩色（默认 auto：只在 TTY 上色；--output/JSON 始终纯文本）
 pytexlogs check build/main.log --color always
 
-# export 的 text 摘要也支持 --color；JSON/CSV/SARIF 与 --output 仍为纯文本
+# export 的 text 摘要也支持 --color；JSON 与 --output 仍为纯文本
 pytexlogs export --format text --color always ./build
 
-# 批量导出 SARIF，配合 GitHub Actions 上传告警
-pytexlogs export --format sarif ./build -o out.sarif
-
-# 生成 shell 补全（bash/zsh/fish/powershell）
-pytexlogs --completion bash
+# 导出 JSON（机器格式需 --format json）
+pytexlogs export --format json ./build -o out.json
 
 # 递归扫描一个仓库里的多个子项目（只进入含 .log/.tex 的目录）
 pytexlogs check ./projects --recursive
@@ -129,18 +125,15 @@ pytexlogs diff build/last-report.json build/current-report.json --fail-on-regres
 # 从 stdin 读日志（UTF-16 BOM / ANSI 颜色码都能处理）
 cat build/main.log | pytexlogs check -
 
-# 管理解析缓存与环境体检（doctor 会显示当前生效的项目配置）
-pytexlogs cache info
-pytexlogs cache clear --yes
-pytexlogs doctor --json
+# 查询单条日志文本对应的可执行建议
+pytexlogs explain "Undefined control sequence." --tool latex
 ```
 
-命令职责已收窄：`check` / `summary` 负责诊断与展示，支持 `--open`、`--width`、
-`--max-entries`、`--top-boxes`、`--context` 等终端选项；`export` 保留输入、格式、过滤与报告选项，
-`--sarif-rule-style rule|level` 控制 SARIF `ruleId`（默认 `rule`），并支持文本摘要的
-`--color`（JSON/CSV/SARIF 与 `--output` 始终纯文本）；`explain` 只接受 `--lang`、
-`--root-file`、`--jobname`、`--tool` 和项目配置；`cache` 只保留 `info` / `clear`，
-缓存超限由内部自动淘汰。`demo` 已从用户 CLI 移除，库内 `run_demo()` 仍保留。
+命令职责：`check` / `summary` 负责诊断与展示（`summary` 不返回 error 退出码），
+支持 `--width`、`--max-entries`、`--top-boxes`、`--context` 等终端选项；`export`
+保留输入、格式（`text` / `json`）、过滤与报告选项，text 摘要支持 `--color`，
+JSON 与 `--output` 始终纯文本；`explain` 只接受 `--lang`、`--root-file`、
+`--jobname`、`--tool` 和项目配置；`diff` 比较两份 `--write-report` 生成的完整报告。
 
 **项目配置（可选）**：在项目根目录放 `pytexlogs.toml`（或写入 `pyproject.toml` 的
 `[tool.pytexlogs]`），CLI 会从当前目录向上查找；`--config PATH` 指定文件，
@@ -152,7 +145,7 @@ lang = "zh"
 width = 90
 severity = "warning"
 fail_on = "error"
-baseline = "build/report.json"   # 相对配置文件所在目录
+baseline = "build/report.json"   # 相对配置文件所在目录；须为 --write-report 生成的完整报告
 max_warnings = 0                 # WARNING 超过 0 条即失败（ignore 之后计数）
 max_non_error = 20               # 所有非 ERROR 条目（WARNING/Info 等）预算
 max_entries = 10                 # 摘要里每类最多展示的条目数；0 表示不限制（--max-entries 覆盖）
@@ -166,14 +159,14 @@ file = "chapters/*.tex"
 text = "Underfull .*hbox"
 
 [[ignore]]
-rule = "undefined_control"       # 与 hints.py 的 rule_id 对应
+rule = "undefined_control"       # 与 core.hints 的 rule_id 对应
 
 [[ignore]]
 tool = "biber"
 text = "Case mismatch"
 ```
 
-`--show-ignored` 会把每条规则命中的条目数写到 stderr，stdout 的 JSON/CSV
+`--show-ignored` 会把每条规则命中的条目数写到 stderr，stdout 的 JSON
 保持纯净，可直接管道给下游。开发侧可用 `make bench-ignore`（或
 `uv run python tools/bench_ignore.py`）复现 file/text 预筛、rule 匹配与重复文本缓存的基准。
 
@@ -189,10 +182,6 @@ pytexlogs check build/main.log --write-report build/last-report.json
 # 下一次只输出相对 baseline 新增/变化的条目
 pytexlogs check build/main.log --baseline build/last-report.json
 
-# baseline 若是 `export --format json` 的列表形状（没有 rule_id，只能按文本比对），
-# 默认在 stderr 提示；CI 里加 --strict-baseline 直接当用法错误（返回 2）
-pytexlogs check build/main.log --baseline export.json --strict-baseline
-
 # 解析器抛异常也返回 1（默认仍返回 0）
 pytexlogs check build/main.log --fail-on-parse-error
 
@@ -206,6 +195,10 @@ pytexlogs check build/main.log --fail-on-no-output
 pytexlogs check missing.log --fail-on-missing-input
 pytexlogs check build --fail-on-fls-missing
 ```
+
+> 旧版报告与 `export --format json` 的列表形状**不再回读**：baseline / `load_report`
+> 只接受 `--write-report` 生成的完整报告（含 `tool_results` 与 `schema_version`），
+> 版本过旧或形状不符直接抛 `ParseError`。需要 baseline 时请用当前版本重新生成。
 
 递归扫描 ≥2 个 job 时，摘要按 `jobname` / `auxdir` 分组，每组显示一行
 “任务 … · 构建结局 … · fls=…”；单 job 输出保持旧版式不变。
@@ -241,30 +234,24 @@ print(report.pipeline.parse_failures)
 report = run_pipeline(jobname="main", auxdir="build", include_references=False)
 ```
 
-不指定 `report_path` 时，默认报告名为 `{jobname}.pytexmk-report.json`。这个名字
-沿袭自 PyTeXMK 集成时期（PyTeXMK 通过 `report.report_write.path` 动态读取路径，
-不依赖文件名）；独立使用时可用 `report_path=` 改成任意名字，例如
-`build/main.pytexlogs-report.json`。
+不指定 `report_path` 时，默认报告名为 `{jobname}.pytexlogs-report.json`。
+调用方通过 `report.report_write.path` 动态读取路径，不依赖文件名；独立使用时
+可用 `report_path=` 改成任意名字，例如 `build/main.pytexlogs-report.json`。
 
-### PyTeXMK 迁移要点（0.6.5）
+### 上层调用方迁移要点
 
-PyTeXMK 后续适配时优先改用下面这组公开字段，不再读取 `custom_fields` 私有键，也不再手写 `LogEntry` 重建：
+适配时优先改用下面这组公开字段，不再读取 `custom_fields` 私有键：
 
 | 旧用法 | 新用法 |
 |---|---|
 | `report.custom_fields["_report_path"]` | `report.report_write.path` |
 | `report.custom_fields["_report_write_error"]` | `report.report_write.error` |
-| 手写 `parsed_logs()` / `LogEntry(...)` | `report.to_parsed_logs()` 或 `tool.to_parsed_log(entries=...)` |
 | `log_readable()` | `report.pipeline.log_available` |
 | `_log_looks_truncated()` | `report.pipeline.outcome` / `outcome_detail` |
 | 逐个检查 `parse_exception` | `report.pipeline.diagnostics_complete` / `parse_failures` |
 
-`hint_for_entry` 现在优先采用条目自带的 `rule_id`；PyTeXMK 转换时应保留
-`ReportEntry.rule_id`，不要重新按文本推断。
-
-旧版本报告回读时 `log_available` / `diagnostics_complete` 为 `None`（未知）；
-新流水线明确为 `True` / `False`。消费方判断“确定不可用”请用 `is False`，不要用
-真值判断把未知当成失败。
+`hint_for_entry` 优先采用条目自带的 `rule_id`；转换时保留条目 `rule_id`，
+不要重新按文本推断。
 
 退出码约定：
 
@@ -280,7 +267,7 @@ PyTeXMK 后续适配时优先改用下面这组公开字段，不再读取 `cust
 | `diff --fail-on-regression` 且新增 ERROR、结局退化或新增 failed step | 1 |
 | 参数错误、未知子命令、配置错误、baseline 文件损坏 | 2 |
 
-参数错误（包括 `check --bad-flag`、`cache bad`、未知子命令）会向 **stderr** 打印错误
+参数错误（包括 `check --bad-flag`、未知子命令）会向 **stderr** 打印错误
 和**出错层级的完整 help**，stdout 保持为空；`--help` 仍是 stdout + 退出码 0。
 
 ### 3.4 Entry Point 自定义 ChkTeX parser
@@ -344,11 +331,16 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 
 下列符号均由顶层包 `__all__` 导出，可直接 `from pytexlogs import ...`：
 
+> **分层边界**：`PipelineOptions`、`_ParseStageResult`、`_run_pipeline_impl` 及各模块
+> 下划线前缀的私有函数 / sink 内部构造均为内部实现，不进顶层公共 API；跨版本稳定的
+> 调用入口以本表为准。注入的 `console` 颜色策略由调用方自己的 console 决定，库内不再
+> 为它套用 `NO_COLOR` / `FORCE_COLOR` / TTY 探测。
+
 ### 1. 顶层便捷 API（High-level entrypoints）
 
 | 符号 | 用途 |
 |---|---|
-| `__version__` | 包版本号字符串（如 `"0.6.6"`） |
+| `__version__` | 包版本号字符串（如 `"0.6.7"`） |
 | `parse_log_file(path)` | 一行解析单个 .log / .blg / .ilg / .xlg 等文件（按后缀自动猜 parser）；`.bcf` 显式传入时由 Biber 提取 citekey 统计，不产生日志条目 |
 | `parse_log_text(text, engine="pdflatex")` | 一行解析字符串（captured_outputs / subprocess.stdout 场景） |
 | `parse_auxdir(jobname, auxdir, steps, captured_outputs)` | 一行扫描整个 LaTeX 辅助目录；`steps=None` 时自动并入 `captured_outputs` 的 key |
@@ -357,21 +349,20 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | `sniff_bib_tool(path)` | 判断 `.blg` 来自 BibTeX 还是 Biber（辅以同名 `.bcf` 兜底） |
 | `sniff_index_tool(path)` | 判断 `.ilg` 来自 makeindex 还是 xindy |
 | `filter_severity(entries, min_level=WARNING)` | 按严重度裁剪日志条目 |
-| `aggregate_stats(obj, group_by="category\|level\|parser")` | 聚合统计 → 直方图/报表数据源；未知 `group_by` 抛 `ValueError` |
 | `run_pipeline(...)` | 完整 pipeline：发现→解析→引用→ignore→汇总→摘要→报告一体化（推荐）；显式参数覆盖项目配置；`ignore_specs` 与 CLI `[[ignore]]` 同语义；`show_hints`/`show_info` 控制摘要；`write_report_file=True` 写报告；`include_references=False` 跳过引用跟踪和状态回写 |
 | `hint_for_text(text, ...)` | 按一条日志文本给出 `Hint`；无匹配返回 `None`。可传 `jobname` / `root_file` / `language` / `tool_name` 替换命令模板与隔离工具作用域 |
-| `hint_for_entry(entry, ...)` | 对 `LogEntry` / `ReportEntry` 之类的条目给出 `Hint`；优先采用条目自带的 `rule_id` |
+| `hint_for_entry(entry, ...)` | 对 `LogEntry` 给出 `Hint`；优先采用条目自带的 `rule_id` |
 | `detect_missing_package(text)` | 从日志文本中识别缺失的宏包/文档类名；识别不到返回 `None` |
 | `Hint` | 一条可执行建议：`text` / `text_en` / `commands` / `commands_en` / `kind` / `rule_id` / `brief` / `brief_en` |
 | `render_summary(records, ..., width=74)` | 纯渲染器：分组、折行、截断、配色标记全部算成 `RenderSummary`，不打印、不碰控制台；可直接逐行断言 `plain` / `markup` |
-| `print_summary(records, *, console=None, policy=AUTO, sink="auto", stream=None, ...)` | 调 `render_summary` 后选 sink 落地（`console` / `plain` / `logger` / `auto`），返回 `RenderSummary`；`show_info=True` 时含信息/排版/字体/图形/页面提示，`show_hints=True` 时含错误/警告汇总与可执行建议；`hint_style="brief"/"full"` 控制一行版或完整版；`show_footer=False` 可关闭统一页脚；`width` 可覆盖默认 74 列 |
-| `format_summary_plain(summary)` / `format_summary_markup(summary)` / `format_summary_ansi(summary, *, color=True)` | 把 `RenderSummary` 全部行拼接成纯文本 / rich markup 源串 / 带 ANSI 转义色的字符串；`color=False` 或 rich 不可用时退回纯文本 |
+| `print_summary(records, *, console=None, policy=AUTO, sink="auto", stream=None, ...)` | 调 `render_summary` 后选 sink 落地（`console` / `plain` / `logger` / `auto`），返回 `RenderSummary`；`show_info=True` 时含信息级与排版等弱提示，`show_hints=True` 时含错误/警告汇总与可执行建议；`hint_style="brief"/"full"` 控制一行版或完整版；`show_footer=False` 可关闭统一页脚；`width` 可覆盖默认 74 列 |
+| `format_summary_plain(summary)` / `format_summary_markup(summary)` / `format_summary_ansi(summary, *, color=True, console=None)` | 把 `RenderSummary` 全部行拼接成纯文本 / rich markup 源串 / 带 ANSI 转义色的字符串；`color=False` 或 rich 不可用时退回纯文本；注入 `console` 时行直接交由该 console 输出，颜色策略由调用方 console 决定（库不再套用 `NO_COLOR`/`FORCE_COLOR`/TTY 探测），此时返回空串 |
 | `ColorPolicy` / `build_default_console(policy, *, width=None, file=None)` | 颜色策略枚举（`AUTO` / `ALWAYS` / `NEVER`）；按策略 + 环境变量 + TTY 当场创建 Console sink，rich 缺失回退纯文本；不缓存全局 |
 | `format_footer(has_errors=False, *, language=None)` | 返回统一「下一步」页脚文案；`has_errors=True` 时提示先修 ERROR；`language="zh"/"en"` 仅本次调用临时覆盖语言（不污染上下文），`None` 沿用当前上下文 |
-| `format_editor_jumps(entries)` | 生成 `file:line: message` 的编辑器跳转列表 |
-| `log_editor_jumps(entries)` | 通过 logging 输出编辑器跳转列表 |
+| `format_diagnostic_notice(report, *, language=None)` / `render_diagnostic_notice(report, *, language=None)` | 日志不可用/不完整、解析失败步骤、构建结局提示的同源构造：前者返回字符串列表，后者返回 `list[RenderLine]`；可用时返回空列表 |
 | `set_summary_language(lang, translate_fn=None)` | 设置**当前上下文**的摘要语言（zh/en）或自定义翻译函数；线程/协程之间互不影响 |
-| `load_config(explicit=None, *, no_config=False, cwd=None, lang="zh")` | 发现并加载 `pytexlogs.toml` / `[tool.pytexlogs]`，返回 `Config`（`ignore` 为 `IgnoreSpec` 元组，可直接传 `run_pipeline(ignore_specs=...)`）；配置非法抛 `ConfigError`；`lang` 只影响错误/警告文案语言。集成方可用它把项目配置注入构建诊断，与独立 CLI 保持同一套过滤 |
+| `load_config(explicit=None, *, no_config=False, cwd=None, lang="zh")` | 发现并加载 `pytexlogs.toml` / `[tool.pytexlogs]`，返回 `Config`（`ignore` 为 `IgnoreSpec` 元组，可直接传 `run_pipeline(ignore_specs=...)`）；配置非法抛 `ConfigError`；`lang` 只影响错误/警告文案语言。`Config` 另提供 `ignore_specs`（`ignore` 别名）、`pipeline_kwargs()`（映射 `ignore/lang/width/max_entries`，未配置键不写入）与 `unsupported_fields()` |
+| `find_config_file(cwd=None)` | 按父目录链发现配置文件（遇 `.git` 停止，排除无 `[tool.pytexlogs]` 的 `pyproject.toml`）；未找到返回 `None` |
 | `ParseError` | 解析/反序列化阶段的预期内失败（基线/报告结构非法等）；`ValueError` 子类，既有 `except ValueError` 调用方无需改动；编程错误仍为 `TypeError` |
 
 ### 2. 解析器管理器 / 自定义注册（Extension API）
@@ -387,34 +378,34 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 
 | 符号 | 用途 |
 |---|---|
-| `ParsedPipelineReport` | `run_pipeline` 返回值：汇总报告 + 元数据；`report_write` 公开报告写盘结果；`to_parsed_logs()` 无损还原工具结果 |
+| `ParsedPipelineReport` | `run_pipeline` 返回值：汇总报告 + 元数据；`report_write` 公开报告写盘结果；`grouped_by_tool()` / `iter_entries()`（产出 `(ToolResultReport, LogEntry)`）/ `sorted_entries()` / `entries_by_level(level)` 提供标准条目视图；`is_available` / `is_complete` 直通元数据 |
 | `ParsedLog` | 单个 parser 的单次解析结果 |
 | `ToolResult` | 单个工具解析结果（Manager.run / parse_auxdir 返回） |
-| `ToolResultReport` | 报告层单工具结果（JSON 兼容等级）；`ToolResultReport.from_parsed_log(parsed)` / `from_tool_result(result)` 是转换入口，`ToolResult.to_report()` 等价；`to_parsed_log(entries=...)` 无损还原；多 job 时带 `jobname` / `auxdir` / `outcome` / `fls_file` |
-| `PipelineMeta` | 流水线元数据：`outcome` / `outcome_detail` / `step_status` / `failed_steps` / `fls_file` / `fls_missing_*` / `log_available` / `diagnostics_complete` / `parse_failures` / `references_tracked` |
+| `ToolResultReport` | 报告层单工具结果（JSON 兼容等级）；`ToolResultReport.from_parsed_log(parsed)` / `from_tool_result(result)` 是转换入口，`ToolResult.to_report()` 等价；`to_parsed_log(entries=...)` 无损还原；`entries_by_level(level)` / `sorted_entries()` 提供标准条目视图；多 job 时带 `jobname` / `auxdir` / `outcome` / `fls_file` |
+| `PipelineMeta` | 流水线元数据：`outcome` / `outcome_detail` / `step_status` / `failed_steps` / `fls_file` / `fls_missing_*` / `log_available` / `diagnostics_complete` / `parse_failures` / `references_tracked`；派生访问器 `is_available` / `is_complete` / `parse_failure_steps()` / `parse_failures_text()` |
 | `ToolResultStats` | 单个 ToolResult 的统计计数器结构 |
 | `LogEntry` | 单条日志条目：level / file / line / text / error_pos_text；可选 rule_id / line_end / page / metrics / context（坏盒子数值与错误帧上下文） |
-| `ReportEntry` | 报告层条目；`to_log_entry()` 无损还原为 `LogEntry` |
 | `ReportWriteResult` | 报告写盘结果：`attempted` / `path` / `error` / `ok` |
-| `ParseFailure` | 单个步骤的解析/读取失败：`step` / `error_type` / `message` / `log_file` |
+| `ParseFailure` | 单个步骤的解析/读取失败：`step` / `error_type` / `message` / `log_file`；`short_text()` 给出 `step: message` 的紧凑文本 |
+| `report_to_issues(obj, *, max_entries=None, min_level=None)` | 把 `ParsedPipelineReport` / `ToolResultReport` / `ToolResult` / `ParsedLog` / `LogEntry` 或列表序列化成 issue 定位视图列表；排序后截断，`min_level` 复用严重度口径 |
 | `LogLevel` | 枚举：ERROR / WARNING / INFO / TYPESET / FONT / GRAPHIC / PAGE |
 | `level_from_value(value)` | 把枚举或字符串等级归一化成 `LogLevel`（报告回读与展示层共用） |
 | `BaseLogParser` | 所有自定义解析器的抽象基类 |
 | `RefChangeTracker` | 参考文献引用变更跟踪器 |
-| `load_report(path)` | 从 JSON 恢复 `ParsedPipelineReport` |
+| `load_report(path)` | 从 JSON 恢复 `ParsedPipelineReport`（旧版本/旧形状直接拒绝） |
 | `write_report(report, path)` | 把 `ParsedPipelineReport` 写入 JSON |
 | `to_json(obj, include_hints=True, language=None)` | 结构化导出：JSON 字符串；顶层 `hints` 提供 file/line/tool/kind/text/text_en/commands/rule_id，`include_hints=False` 回到旧载荷。可选 `language`：默认中文；`language="en"` 时 hint 的 `text` 用英文（英文缺失回退中文），`text`/`text_en` 双字段仍保留 |
-| `to_csv(obj, language=None, include_hints=True)` | 结构化导出：CSV 字符串（表头 `file,line,level,category,tool,text,hint,source_path,rule_id`）。可选 `language`：默认中文；`language="en"` 时 `hint` 列用英文，表头不变；`include_hints=False` 可跳过逐行 hint 计算；以 `= + - @` 等开头的单元格会加 `'` 前缀防公式注入 |
-| `to_sarif(obj, include_hints=True, language=None, rule_id_style="rule")` | 结构化导出：SARIF v2.1.0 最小子集 dict；`result.properties["pytexlogs/hint"]` 携带 hints。`rule_id_style="rule"`（默认）用稳定规则 ID 作 `ruleId`，`"level"` 回到按严重度聚合的旧行为。可选 `language`：默认中文；`language="en"` 时 hint 的 `text` 用英文，`text_en` 仍保留 |
-| `filter_by_level(obj, min_level=None)` | 按最低严重度过滤报告/结果/条目集合，供导出前裁剪 |
 
 ### 4. 常量 / Hint 字典（面向人类）
 
 | 符号 | 用途 |
 |---|---|
+| `Config` / `ConfigError` / `IgnoreSpec` | 项目配置数据类与配置异常；`IgnoreSpec` 为单条 ignore 规则（rule/file/text/tool） |
 | `CATEGORY_LABEL` | 8 大类别 → 中文标签 |
 | `CATEGORY_ORDER` | 8 大类排序顺序 |
 | `IMPORTANCE_LABEL` | importance high/medium/low → 中文 |
+| `LEVEL_ORDER` | 等级严重度顺序（ERROR → WARNING → INFO → TYPESET → FONT → GRAPHIC → PAGE），与 `LogLevel` 枚举一致 |
+| `LEVEL_NAME` / `LEVEL_LABEL` | 等级 → 规范名 / 短标签（如 `error → 错误`）；`LEVEL_DISPLAY` 为各等级的完整 `LevelMeta`（标题、符号、标题色、logger 等级、可选主题键） |
 | `LATEX_LOG_HINTS` | pdflatex 常见错误 → 修复建议 |
 | `BIBTEX_ERROR_HINTS` | bibtex 常见错误 → 修复建议 |
 | `BIBER_WARNING_HINTS` | biber 常见警告 → 修复建议 |
@@ -439,14 +430,8 @@ print(f"自定义 parser 产出 {len(results[0].warnings)} 条 lint 警告")
 | 符号 | 用途 |
 |---|---|
 | `ProjectStateStore` | 项目状态文件读写门面：命名空间隔离 + 原子写 + 可选文件锁；多工具共享同一状态文件、各写自己的顶层键 |
-| `PROJECT_STATE_FILENAME` | 状态文件名常量（`.pytexmk_refcache.json`） |
+| `PROJECT_STATE_FILENAME` | 状态文件名常量（`.pytexlogs-state.json`） |
 | `SCHEMA_VERSION` | 当前状态文件 schema 版本号 |
-
-### 7. 演示入口
-
-| 符号 | 用途 |
-|---|---|
-| `run_demo()` | 内置演示：生成样本日志 + 解析 + 打印摘要 |
 
 ## 插件化 · Entry Point 扩展
 
@@ -458,34 +443,29 @@ mychktex = "my_latex_tools.chktex:MyChktexParser"
 mylacheck = "my_latex_tools.lacheck:MyLacheckParser"
 ```
 
-加载后 `LogParserRegistry().lookup("mychktex")` 即可查找到自定义 parser，`LogParserManager().run(steps=["mychktex"], captured_outputs=...)` 即可执行解析。
+加载后 `LogParserRegistry().lookup("mychktex")` 即可查找到自定义 parser，
+`LogParserManager().run(steps=["mychktex"], captured_outputs=...)` 即可执行解析。
 
-## CI · SARIF 上传告警示例
+## 包内分层
 
-```yaml
-# .github/workflows/ci.yml
-name: LaTeX CI
+源码按 `base / config / core / parsers / display / exporters / cli` 分层：
 
-on: [push, pull_request]
+| 包 | 职责 |
+|---|---|
+| `base/` | 横切基础设施：`errors.py`（携带退出码的业务异常基类）、`version.py`、`i18n.py`（语言上下文）、`console.py`（可选 rich console 构造）；纯类型层，不依赖 rich / 终端 |
+| `config/` | 配置三段：`model.py`（`Config` / `IgnoreSpec` / `ConfigError` 数据类）、`schema.py`（纯校验，只收集错误不打印）、`loader.py`（发现/加载） |
+| `core/` | 领域层：条目/容器/元数据模型、hints、统计、ignore、注册表、manager、engine、缓存、报告、引用跟踪、状态存储、日志类型嗅探 |
+| `parsers/` | 10 个内置 parser 与抽象基类 |
+| `display/` | 渲染模型 / 纯渲染器 / sink / 文案翻译 / 诊断 notice；控制台由调用方注入，或由 sink 按策略当场创建，模块内不保留全局 |
+| `exporters/` | 唯一 JSON 出口 `json.py`（`full` / `issue` 两视图） |
+| `cli/` | 薄引导 + 命令分发 + 视图层 |
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.15"
-      - run: pip install uv && uv tool install --python 3.15 pytexlogs
-      - name: 编译论文
-        run: latexmk -pdf -outdir=build main.tex || true
-      - name: 导出 SARIF
-        run: pytexlogs export --format sarif ./build -o pytexlogs.sarif
-      - name: 上传到 GitHub Code Scanning
-        uses: github/codeql-action/upload-sarif@v3
-        with:
-          sarif_file: pytexlogs.sarif
-```
+## 颜色与已知限制
+
+- 弱提示等级（排版 / 字体 / 图形 / 页面）统一用 `dim` 灰，仅靠 `[T]/[F]/[G]/[P]` 符号区分；在传统控制台或浅/深背景切换下对比度有限，需要更强区分度时由集成方注入自己的 themed Console。
+- `LevelMeta.theme_key`（仅 `error`/`warning`/`info` 有值）是给外部 rich Theme 用的样式键名；库自身的 markup 始终保留内置色名作为回退，不依赖外部主题是否定义该键。
+- 注入 Console 后，该行的颜色策略完全由该 Console 决定；库不再为注入的 Console 套用 `NO_COLOR` / `FORCE_COLOR` / TTY 探测。
+- 未安装 `rich` 时自动退回纯文本，JSON 与 `--output` 始终零 ANSI。
 
 ## 链接
 
@@ -493,5 +473,6 @@ jobs:
 - [API 调用指引](./docs/api-guide.md) · 把 pytexlogs 当库用：解析、pipeline、配置、基线、展示与导出
 - [规则参考手册](./docs/hints-reference.md) · 43 条规则的触发条件、工具作用域与误报边界
 - [代码修改手册](./docs/code-modification-playbook.md) · 公共 API、parser、状态存储与回归约定
+- 重构方案：[`docs/refactor-plan.md`](./docs/refactor-plan.md)
 - 许可证：**GPL-3.0-or-later**（与 [LICENSE](./LICENSE) 文件一致）
 - PyPI：<https://pypi.org/project/pytexlogs/>

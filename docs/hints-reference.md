@@ -1,8 +1,8 @@
 # PyTeXLogs 提示规则参考（hints）
 
 本页面向使用者：列出每条可执行建议（hint）的触发日志、建议要点、适用工具
-与误报边界。规则按 `src/pytexlogs/hints.py` 中的 `_RULES` 顺序匹配，先命中的
-具体规则优先于兜底规则；`rule_id` 同时出现在 JSON/SARIF 导出里，便于追溯。
+与误报边界。规则按 `src/pytexlogs/core/hints.py` 中的 `_RULES` 顺序匹配，先命中的
+具体规则优先于兜底规则；`rule_id` 同时出现在 JSON 导出里，便于追溯。
 规则总数以 `len(RULE_IDS)` 实测为准，当前为 **43** 条。
 
 工具作用域：`latex` 规则仅在 LaTeX 引擎日志（pdflatex/xelatex/lualatex/tectonic）
@@ -61,4 +61,4 @@
 - **引用块样例不匹配**：以 `> ` 开头的行视为讨论/引用文本，不参与规则匹配，避免把文档里摘录的错误样例当成真实日志。
 - **工具隔离**：未指定工具时合并三张旧提示表；指定 `tool_name` 后只使用对应工具的表。Biber 的 `WARN -` 不会命中 LaTeX 规则，反之亦然。
 - **上下文替换**：命令模板里的 `<jobname>`、`<主文件>` 会在传入项目名/主文件路径后替换为真实值；子文件（如 `chapters/intro.tex`）不会被当作主文件。
-- **追加信息不改变数据模型**：`rule_id` 只追加在结构化 hint 上；条目字段集合、JSON `results` 形状、CSV 表头、SARIF 必填字段均保持不变。
+- **追加信息不改变数据模型**：`rule_id` 只追加在结构化 hint 上；条目字段集合与 JSON `results` 形状保持不变。

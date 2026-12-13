@@ -10,20 +10,18 @@
 
 ## 硬约束
 
-- PyTeXLogs 必须能作为**顶级包**独立导入；禁止跳出子包的 `from ..`，禁止 import PyTeXMK 主包模块。
+- PyTeXLogs 必须能作为**顶级包**独立导入；禁止跳出子包的 `from ..`，禁止 import 上层调用方主包模块（当前消费方为 PyTeXMK）。
 - 外部使用走 `__all__` 公共 API；不要新增薄转发文件。
 - `ProjectStateStore` 负责状态读写；不要直接写 JSON，也不要覆盖其它命名空间。
-- 解析输出、JSON/SARIF 字段、CLI 退出码是契约；改之前先看 fixtures 与对应测试。
+- 解析输出、JSON 字段、CLI 退出码是契约；改之前先看 fixtures 与对应测试。
 - `rich` 只能是可选依赖。
 - 不联网、不修改系统环境变量、不提交，除非用户明确要求。
 
 ## 锁文件与依赖索引
 
 - `uv.lock` 必须随源码提交；CI 以 `uv sync --locked --dev` 严格校验锁文件与 `pyproject.toml` 一致。
-- 本机会话可能注入 `UV_DEFAULT_INDEX`（阿里云镜像），覆盖 `pyproject.toml` 声明的清华源。
-  更新/重新解析锁文件前，先在当前会话清除它（PowerShell：`Remove-Item Env:UV_DEFAULT_INDEX`）；
-  否则锁文件会回写阿里云索引，CI 的 `--locked` 会报「索引未配置」失败。
-- 改完依赖后用 `uv lock --locked` 校验（退出码 0 即一致）；不要带着镜像变量跑非锁定的 `uv sync`/`uv run` 让其自动重写锁文件。
+- 不声明任何第三方镜像索引，依赖解析默认走官方 PyPI；不要在 `pyproject.toml`、脚本或环境变量里写入镜像源。
+- 改完依赖后用 `uv lock --locked` 校验（退出码 0 即一致）；不要跑非锁定的 `uv sync`/`uv run` 让其自动重写锁文件。
 
 ## 验证
 
@@ -35,4 +33,4 @@ make whl
 ```
 
 涉及公共 API 或解析结果时，必须补定向测试；涉及打包时，安装 wheel 后验证
-`import pytexlogs` 与 `pytexlogs --version` 不依赖 PyTeXMK。
+`import pytexlogs` 与 `pytexlogs --version` 不依赖上层调用方包。

@@ -2,14 +2,14 @@
 
 **A LaTeX toolchain log parser library** · zero hard dependencies · embeddable in any Python toolchain · ships with both a CLI and a public API
 
-PyTeXLogs v0.6.5 parses logs from LaTeX (pdflatex / xelatex / lualatex), BibTeX, Biber,
+PyTeXLogs v0.6.7 parses logs from LaTeX (pdflatex / xelatex / lualatex), BibTeX, Biber,
 Makeindex / xindy, Glossaries, Nomencl, PythonTeX, Minted, and Asymptote, and produces
-structured entries, actionable hints, and JSON / CSV / SARIF reports.
+structured entries, actionable hints, and JSON reports.
 
 ## Table of Contents
 
 - [Installation](#installation)
-- [Value Proposition · 6 Use Cases](#value-proposition--6-use-cases)
+- [Value Proposition](#value-proposition)
 - [Quick Start](#quick-start--3-copy-paste-snippets)
   - [3.1 Parse a Single Log and Print Summary](#31-parse-a-single-log-and-print-summary)
   - [3.2 CLI One-Liners](#32-cli-one-liners)
@@ -19,7 +19,7 @@ structured entries, actionable hints, and JSON / CSV / SARIF reports.
 - [Library vs CLI Summary Defaults](#library-vs-cli-summary-defaults)
 - [Public API Index](#public-api-index)
 - [Plugin System · Entry Point Extension](#plugin-system--entry-point-extension)
-- [CI · SARIF Upload Example](#ci--sarif-upload-example)
+- [Package Layout](#package-layout)
 - [Links](#links)
 
 ## Installation
@@ -38,46 +38,48 @@ uv add pytexlogs[rich]
 uv tool install --python 3.15 pytexlogs
 ```
 
-## Value Proposition · 6 Use Cases
+## Value Proposition
 
 | Scenario | Target Users | Pain Point Today | PyTeXLogs Solution |
 |---|---|---|---|
-| **IDE / Editor Integration** | VS Code LaTeX Workshop / Neovim users | Error parsing is scattered across each plugin's regex — error-prone and inconsistent | `parse_log_file` + `format_editor_jumps` produces `file:line:message` directly |
-| **CI Quality Gate** | Research paper repos / team docs | CI logs are long, errors sink to the bottom; no Code Scanning alerts | CLI export SARIF → `github/codeql-action/upload-sarif` for visualization |
 | **Local CLI Diagnostics** | Ordinary LaTeX authors | `pdflatex` output is hundreds of lines, errors are at the very end | `pytexlogs check main.log` — one-line summary + hints, exit code = 1 |
-| **Toolchain Secondary Dev** | latexmk / tectonic / arara wrapper authors | Existing tools don't diagnose; rewriting 10 parsers is costly | `parse_auxdir` one-liner gets all results + `aggregate_stats` for histograms |
-| **Batch Teaching Reports** | LaTeX course TAs | Grading dozens of homework logs, manual stats are time-consuming | `pytexlogs export --format csv ./logs -o report.csv` batch summary |
+| **Toolchain Secondary Dev** | latexmk / tectonic / arara wrapper authors | Existing tools don't diagnose; rewriting 10 parsers is costly | `parse_auxdir` one-liner gets all results; `run_pipeline` goes end to end to a report |
+| **CI Quality Gate** | Research paper repos / team docs | CI logs are long, errors sink to the bottom | `--max-warnings` / `--max-non-error` / `--max-rule` budgets; `diff` watches regressions |
+| **Recursive Batch Diagnostics** | Multi-sub-project repos | Compile logs are checked directory by directory by hand | `check --recursive` enters only dirs with `.log/.tex`; multi-job grouped summary |
 | **Plugin Extension** | Custom tool developers | Missing ChkTeX / lacheck specific parsers | Entry Point mechanism: `[project.entry-points."pytexlogs.parsers"]` auto-register |
+| **Build-tool Integration** | Build tools / editor hosts | Need structured entries, not terminal text | The library API returns `ParsedPipelineReport` / `LogEntry` for custom rendering |
 
 ## Quick Start · 3 Copy-Paste Snippets
 
 ### 3.1 Parse a Single Log and Print Summary
 
 ```python
-from pytexlogs import format_summary_plain, parse_log_file, print_summary, set_summary_language
+from pytexlogs import format_summary_plain, parse_log_file, print_summary
 
-set_summary_language("en")
 parsed = parse_log_file("tests/fixtures/sample.log")
 print(f"Errors: {len(parsed.errors)}, Warnings: {len(parsed.warnings)}")
-summary = print_summary([parsed], use_logger=False, non_quiet=True)
+summary = print_summary([parsed])
 print(format_summary_plain(summary))
 ```
 
 Output:
 
 ```
-Errors: 3, Warnings: 0
 =========================== Error Summary · 3 ============================
 +-- [Compilation] · 3 ----------------------------------------------------
     [E] article.cls:5 --> Undefined control sequence.
     [E] article.cls:5 --> Emergency stop.
     [E] article.cls:1 --> ==> Fatal error occurred, no output PDF file
                           produced!
+
+--------------------------------------------------------------------------
+Next: fix the ERRORs above first (locate by file:line), then rebuild; continue
+        only when the PDF looks fine and only typesetting/font warnings remain.
 ```
 
 The layout defaults to 74 columns. Pass `width=` (CLI: `--width N`) for narrow
 terminals or embedding hosts; wrapped lines keep a hanging indent aligned with the
-entry text. PyTeXMK can call `run_pipeline(..., summary_width=80)` or
+entry text. The embedding host can call `run_pipeline(..., summary_width=80)` or
 `print_summary(..., width=80)`.
 
 ### 3.2 CLI One-Liners
@@ -92,17 +94,14 @@ pytexlogs check build/main.log --width 60
 # English summary
 pytexlogs summary ./main.log --lang en
 
-# Force color (default auto: color only on a TTY; --output/JSON/CSV/SARIF are always plain text)
+# Force color (default auto: color only on a TTY; --output/JSON are always plain text)
 pytexlogs check build/main.log --color always
 
-# export's text summary also supports --color; JSON/CSV/SARIF and --output stay plain text
+# export's text summary also supports --color; JSON and --output stay plain text
 pytexlogs export --format text --color always ./build
 
-# Batch export SARIF, upload alerts via GitHub Actions
-pytexlogs export --format sarif ./build -o out.sarif
-
-# Generate shell completion (bash/zsh/fish/powershell)
-pytexlogs --completion bash
+# Export JSON (machine format needs --format json)
+pytexlogs export --format json ./build -o out.json
 
 # Recursively scan a repo for multiple sub-projects (only dirs with .log/.tex)
 pytexlogs check ./projects --recursive
@@ -125,20 +124,17 @@ pytexlogs diff build/last-report.json build/current-report.json --fail-on-regres
 # Read log from stdin (UTF-16 BOM / ANSI color codes are handled)
 cat build/main.log | pytexlogs check -
 
-# Manage the parse cache and inspect the environment
-pytexlogs cache info
-pytexlogs cache clear --yes
-pytexlogs doctor --json
+# Look up the actionable hint for a single log text
+pytexlogs explain "Undefined control sequence." --tool latex
 ```
 
-Command scopes are explicit: `check` / `summary` own diagnosis and terminal presentation
-(`--open`, `--width`, `--max-entries`, `--top-boxes`, `--context`, ...); `export` keeps
-input, format, filtering, and report options; `--sarif-rule-style rule|level` controls the
-SARIF `ruleId` (default `rule`) and the text summary supports `--color` (JSON/CSV/SARIF and
-`--output` are always plain text). `explain` only accepts `--lang`, `--root-file`,
-`--jobname`, `--tool`, and project config; `cache` exposes only `info` / `clear`, while
-automatic pruning stays internal. `demo` is no longer a user-facing CLI command;
-`run_demo()` remains available in the library.
+Command scopes: `check` / `summary` own diagnosis and terminal presentation
+(`summary` never returns an error exit code), with `--width`, `--max-entries`,
+`--top-boxes`, `--context`, and other terminal options; `export` keeps input,
+format (`text` / `json`), filtering, and report options, and the text summary
+supports `--color` while JSON and `--output` are always plain text; `explain` only
+accepts `--lang`, `--root-file`, `--jobname`, `--tool`, and project config;
+`diff` compares two full reports produced by `--write-report`.
 
 **Project config (optional)**: place `pytexlogs.toml` at the project root (or write a
 `[tool.pytexlogs]` section in `pyproject.toml`); the CLI discovers it upward from the
@@ -151,9 +147,10 @@ lang = "zh"
 width = 90
 severity = "warning"
 fail_on = "error"
-baseline = "build/report.json"   # relative to the config file directory
+baseline = "build/report.json"   # relative to the config file directory; must be a full --write-report report
 max_warnings = 0                 # fail when WARNING exceeds 0 (counted after ignore)
 max_non_error = 20               # budget for all non-ERROR entries (WARNING/Info, ...)
+max_entries = 10                 # entries per group in the summary; 0 = unlimited (--max-entries overrides)
 [max_rule]                       # per-rule budget, repeatable
 overfull_hbox = 3
 
@@ -164,17 +161,17 @@ file = "chapters/*.tex"
 text = "Underfull .*hbox"
 
 [[ignore]]
-rule = "undefined_control"       # corresponds to the rule_id in hints.py
+rule = "undefined_control"       # corresponds to the rule_id in core.hints
 
 [[ignore]]
 tool = "biber"
 text = "Case mismatch"
 ```
 
-`--show-ignored` writes the per-rule hit counts to stderr, keeping stdout's JSON/CSV
+`--show-ignored` writes the per-rule hit counts to stderr, keeping stdout's JSON
 clean for downstream pipes. On the dev side, `make bench-ignore` (or
-`uv run python tools/bench_ignore.py`) reproduces the file/text prefilter, rule match,
-and repeated-text cache benchmarks.
+`uv run python tools/bench_ignore.py`) reproduces the file/text prefilter, rule
+match, and repeated-text cache benchmarks.
 
 ### 3.3 Exit Codes, Baseline, and Argument Errors
 
@@ -202,6 +199,11 @@ pytexlogs check build/main.log --fail-on-no-output
 pytexlogs check missing.log --fail-on-missing-input
 pytexlogs check build --fail-on-fls-missing
 ```
+
+> Older reports and the list-shaped `export --format json` output are **no longer
+> read back**: a baseline / `load_report` only accepts a full report produced by
+> `--write-report` (with `tool_results` and `schema_version`). An outdated version or
+> a mismatched shape raises `ParseError`. Regenerate baselines with the current version.
 
 When a recursive scan covers ≥2 jobs, the summary is grouped by `jobname` / `auxdir`,
 each group showing one line "Job … · outcome … · fls=…"; single-job output keeps the
@@ -239,26 +241,21 @@ For build-time diagnostics only, without reference tracking:
 report = run_pipeline(jobname="main", auxdir="build", include_references=False)
 ```
 
-### PyTeXMK Migration Notes (0.6.5)
+### Caller Migration Notes
 
-When adapting PyTeXMK, prefer the public fields below; stop reading private
-`custom_fields` keys and stop hand-rebuilding `LogEntry`:
+When adapting the upper-layer caller, prefer the public fields below; stop reading
+private `custom_fields` keys:
 
 | Legacy usage | New usage |
 |---|---|
 | `report.custom_fields["_report_path"]` | `report.report_write.path` |
 | `report.custom_fields["_report_write_error"]` | `report.report_write.error` |
-| Hand-written `parsed_logs()` / `LogEntry(...)` | `report.to_parsed_logs()` or `tool.to_parsed_log(entries=...)` |
 | `log_readable()` | `report.pipeline.log_available` |
 | `_log_looks_truncated()` | `report.pipeline.outcome` / `outcome_detail` |
 | Checking `parse_exception` one by one | `report.pipeline.diagnostics_complete` / `parse_failures` |
 
-`hint_for_entry` now prefers the entry's own `rule_id`; when converting, PyTeXMK should
-keep `ReportEntry.rule_id` instead of re-inferring it from text.
-
-When reading older reports, `log_available` / `diagnostics_complete` are `None` (unknown);
-the new pipeline sets them explicitly to `True` / `False`. To test "definitely unavailable",
-use `is False` — do not treat unknown as failure via truthiness.
+`hint_for_entry` prefers the entry's own `rule_id`; keep the entry's `rule_id`
+instead of re-inferring it from text.
 
 Exit code contract:
 
@@ -274,7 +271,7 @@ Exit code contract:
 | `diff --fail-on-regression` with new ERROR, outcome regression, or new failed step | 1 |
 | Argument error, unknown subcommand, config error, corrupted baseline file | 2 |
 
-Argument errors (including `check --bad-flag`, `cache bad`, unknown subcommands) print the
+Argument errors (including `check --bad-flag`, unknown subcommands) print the
 error and the full help for that level to **stderr**, leaving stdout empty; `--help` still
 goes to stdout with exit code 0.
 
@@ -316,7 +313,7 @@ print(f"Custom parser produced {len(results[0].warnings)} lint warnings")
 | Reference tracking | ✅ (reads/writes `.aux`/`.bcf`) | ❌ |
 | Ignore rules | ✅ (`ignore_specs` / `ignore_patterns`) | ❌ filter yourself |
 | Terminal summary | ✅ (`print_terminal=False` to disable) | ❌ |
-| Report file | ✅ (`write_report_file=True`) | ❌ |
+| Report file | ✅ (`write_report_file=True` to enable) | ❌ |
 | Return value | `ParsedPipelineReport` | `list[ToolResult]` / `list[ToolResultReport]` |
 
 Use `run_pipeline` for "directory to summary/report in one call"; use
@@ -341,11 +338,17 @@ Pass `show_hints=True` for CLI-like hints in library calls; pass
 All symbols below are exported from the top-level package `__all__` and can be imported
 with `from pytexlogs import ...`:
 
+> **Layering boundary**: `PipelineOptions`, `_ParseStageResult`, `_run_pipeline_impl`,
+> module-private functions (underscore-prefixed) and internal sink construction are internal
+> implementation, not top-level public API. Cross-version stable entrypoints are those in
+> this index. When a `console` is injected, its color policy is decided by that console; the
+> library does not re-apply `NO_COLOR` / `FORCE_COLOR` / TTY detection for it.
+
 ### 1. High-level Entrypoints
 
 | Symbol | Purpose |
 |---|---|
-| `__version__` | Package version string (e.g. `"0.6.5"`) |
+| `__version__` | Package version string (e.g. `"0.6.7"`) |
 | `parse_log_file(path)` | One-liner to parse a single .log / .blg / .ilg / .xlg etc. (auto-detects parser by extension); an explicit `.bcf` is read by Biber for citekey statistics only and yields no log entries |
 | `parse_log_text(text, engine="pdflatex")` | One-liner to parse a text string (captured_outputs / subprocess.stdout scenarios) |
 | `parse_auxdir(jobname, auxdir, steps, captured_outputs)` | One-liner to scan an entire LaTeX auxiliary directory; `steps=None` appends missing `captured_outputs` keys |
@@ -354,21 +357,21 @@ with `from pytexlogs import ...`:
 | `sniff_bib_tool(path)` | Decide whether a `.blg` was written by BibTeX or Biber (same-name `.bcf` as fallback) |
 | `sniff_index_tool(path)` | Decide whether an `.ilg` was written by makeindex or xindy |
 | `filter_severity(entries, min_level=WARNING)` | Filter log entries by severity |
-| `aggregate_stats(obj, group_by="category\|level\|parser")` | Aggregated statistics → histogram / report data source; unknown `group_by` raises `ValueError` |
 | `run_pipeline(...)` | Full pipeline: discover → parse → references → ignore → aggregate → summarize → report (recommended); explicit arguments override project config; `ignore_specs` matches CLI `[[ignore]]`; `show_hints`/`show_info` control the summary; `write_report_file=True` writes a report; `include_references=False` skips reference tracking and state write-back |
 | `hint_for_text(text, ...)` | Produce a `Hint` for a log text line; `None` when no match. Optional `jobname` / `root_file` / `language` / `tool_name` replace command templates and isolate tool scope |
-| `hint_for_entry(entry, ...)` | Produce a `Hint` for a `LogEntry` / `ReportEntry`-like entry; prefers the entry's own `rule_id` |
+| `hint_for_entry(entry, ...)` | Produce a `Hint` for a `LogEntry`; prefers the entry's own `rule_id` |
 | `detect_missing_package(text)` | Identify the missing package/class name from log text; `None` when not recognized |
 | `Hint` | One actionable suggestion: `text` / `text_en` / `commands` / `commands_en` / `kind` / `rule_id` / `brief` / `brief_en` |
 | `render_summary(records, ..., width=74)` | Pure renderer: grouping, wrapping, truncation and color markup are computed into a `RenderSummary`; it never prints or touches a console. Plain/markup lines can be asserted directly |
 | `print_summary(records, *, console=None, policy=AUTO, sink="auto", stream=None, ...)` | Calls `render_summary` and dispatches to a sink (`console` / `plain` / `logger` / `auto`); returns the `RenderSummary`. `show_info=True` includes info/typesetting/font/graphics/page groups, and `show_hints=True` adds error/warning hints; `hint_style="brief"/"full"` controls the one-line or full version; `show_footer=False` removes the unified footer; `width` overrides the 74-column default |
-| `format_summary_plain(summary)` / `format_summary_markup(summary)` / `format_summary_ansi(summary, *, color=True)` | Join all summary lines into plain text / a rich markup source string / an ANSI-colored string; falls back to plain text when `color=False` or rich is unavailable |
+| `format_summary_plain(summary)` / `format_summary_markup(summary)` / `format_summary_ansi(summary, *, color=True, console=None)` | Join all summary lines into plain text / a rich markup source string / an ANSI-colored string; falls back to plain text when `color=False` or rich is unavailable. When `console` is injected, lines are printed directly through that console and the color policy is decided by the caller's console (the library no longer applies `NO_COLOR`/`FORCE_COLOR`/TTY detection); an empty string is returned |
 | `ColorPolicy` / `build_default_console(policy, *, width=None, file=None)` | Color policy enum (`AUTO` / `ALWAYS` / `NEVER`); builds a Console sink on demand from policy + env + TTY, falling back to plain text when rich is missing; no module-global cache |
-| `ParseError` | Expected parse/deserialization failure (invalid baseline/report shape); a `ValueError` subclass, so existing `except ValueError` callers keep working; programming errors remain `TypeError` |
-| `format_footer(has_errors=False)` | Return the unified "next step" footer text; `has_errors=True` prompts to fix ERRORs first |
-| `format_editor_jumps(entries)` | Generate an editor jump list as `file:line: message` |
-| `log_editor_jumps(entries)` | Output the editor jump list via logging |
+| `format_footer(has_errors=False, *, language=None)` | Return the unified "next step" footer text; `has_errors=True` prompts to fix ERRORs first; `language="zh"/"en"` overrides the language for this call only (context not polluted), `None` keeps the current context |
+| `format_diagnostic_notice(report, *, language=None)` / `render_diagnostic_notice(report, *, language=None)` | Shared construction of unavailable/incomplete-diagnostic, parse-failure-step and build-outcome notices: the former returns a list of strings, the latter a list of `RenderLine`; empty when diagnostics are available |
 | `set_summary_language(lang, translate_fn=None)` | Set the summary language for the current context (zh/en) or a custom translation function; isolated across threads/tasks |
+| `load_config(explicit=None, *, no_config=False, cwd=None, lang="zh")` | Discover and load `pytexlogs.toml` / `[tool.pytexlogs]`, returning a `Config` (`ignore` as an `IgnoreSpec` tuple, directly usable as `run_pipeline(ignore_specs=...)`); invalid config raises `ConfigError`; `lang` only affects error/warning message language. `Config` also exposes `ignore_specs`, `pipeline_kwargs()` (maps `ignore/lang/width/max_entries`; unset keys are omitted) and `unsupported_fields()` |
+| `find_config_file(cwd=None)` | Discover the config file up the parent chain (stops at `.git`, excludes `pyproject.toml` without `[tool.pytexlogs]`); returns `None` when not found |
+| `ParseError` | Expected parse/deserialization failure (invalid baseline/report shape); a `ValueError` subclass, so existing `except ValueError` callers keep working; programming errors remain `TypeError` |
 
 ### 2. Parser Manager / Custom Registration (Extension API)
 
@@ -383,34 +386,34 @@ with `from pytexlogs import ...`:
 
 | Symbol | Purpose |
 |---|---|
-| `ParsedPipelineReport` | `run_pipeline` return value: aggregated report + metadata; `report_write` exposes the write result; `to_parsed_logs()` restores tool results losslessly |
+| `ParsedPipelineReport` | `run_pipeline` return value: aggregated report + metadata; `report_write` exposes the write result; `grouped_by_tool()` / `iter_entries()` (yields `(ToolResultReport, LogEntry)`) / `sorted_entries()` / `entries_by_level(level)` provide standard entry views; `is_available` / `is_complete` delegate to metadata |
 | `ParsedLog` | Single parser result for one parse |
 | `ToolResult` | Single tool parse result (returned by Manager.run / parse_auxdir) |
-| `ToolResultReport` | Report-layer tool result (JSON-friendly levels); `ToolResultReport.from_parsed_log(parsed)` / `from_tool_result(result)` are the conversion entries, `ToolResult.to_report()` is equivalent; `to_parsed_log(entries=...)` restores losslessly; multi-job results carry `jobname` / `auxdir` / `outcome` / `fls_file` |
-| `PipelineMeta` | Pipeline metadata: `outcome` / `outcome_detail` / `step_status` / `failed_steps` / `fls_file` / `fls_missing_*` / `log_available` / `diagnostics_complete` / `parse_failures` / `references_tracked` |
+| `ToolResultReport` | Report-layer tool result (JSON-friendly levels); `ToolResultReport.from_parsed_log(parsed)` / `from_tool_result(result)` are the conversion entries, `ToolResult.to_report()` is equivalent; `to_parsed_log(entries=...)` restores losslessly; `entries_by_level(level)` / `sorted_entries()` provide standard entry views; multi-job results carry `jobname` / `auxdir` / `outcome` / `fls_file` |
+| `PipelineMeta` | Pipeline metadata: `outcome` / `outcome_detail` / `step_status` / `failed_steps` / `fls_file` / `fls_missing_*` / `log_available` / `diagnostics_complete` / `parse_failures` / `references_tracked`; derived accessors `is_available` / `is_complete` / `parse_failure_steps()` / `parse_failures_text()` |
 | `ToolResultStats` | Counter structure for a single ToolResult |
 | `LogEntry` | Single log entry: level / file / line / text / error_pos_text; optional rule_id / line_end / page / metrics / context (bad-box metrics and error-frame context) |
-| `ReportEntry` | Report-layer entry; `to_log_entry()` restores a `LogEntry` losslessly |
 | `ReportWriteResult` | Report write result: `attempted` / `path` / `error` / `ok` |
-| `ParseFailure` | One step's parse/read failure: `step` / `error_type` / `message` / `log_file` |
+| `ParseFailure` | One step's parse/read failure: `step` / `error_type` / `message` / `log_file`; `short_text()` gives a compact `step: message` |
+| `report_to_issues(obj, *, max_entries=None, min_level=None)` | Serialize a `ParsedPipelineReport` / `ToolResultReport` / `ToolResult` / `ParsedLog` / `LogEntry` or list into issue locator views; truncates after sorting, `min_level` reuses the severity filter |
 | `LogLevel` | Enum: ERROR / WARNING / INFO / TYPESET / FONT / GRAPHIC / PAGE |
 | `level_from_value(value)` | Normalize an enum or string level into `LogLevel` (shared by report loading and display) |
 | `BaseLogParser` | Abstract base class for all custom parsers |
 | `RefChangeTracker` | Reference citation change tracker |
-| `load_report(path)` | Restore `ParsedPipelineReport` from JSON |
+| `load_report(path)` | Restore `ParsedPipelineReport` from JSON (older versions / old shapes are rejected) |
 | `write_report(report, path)` | Write `ParsedPipelineReport` to JSON |
 | `to_json(obj, include_hints=True, language=None)` | Structured export: JSON string; top-level `hints` carries file/line/tool/kind/text/text_en/commands/rule_id; `include_hints=False` keeps the old payload. Optional `language`: Chinese by default; `language="en"` renders the hint `text` in English (falls back to Chinese when missing), while both `text`/`text_en` fields are kept |
-| `to_csv(obj, language=None, include_hints=True)` | Structured export: CSV string (header `file,line,level,category,tool,text,hint,source_path,rule_id`). Optional `language`: Chinese by default; `language="en"` renders the `hint` column in English, header unchanged; `include_hints=False` skips per-row hint computation; cells starting with `= + - @` get a `'` prefix to prevent spreadsheet formula injection |
-| `to_sarif(obj, include_hints=True, language=None, rule_id_style="rule")` | Structured export: SARIF v2.1.0 minimal subset dict; hints live in `result.properties["pytexlogs/hint"]`. `rule_id_style="rule"` (default) uses the stable rule ID as `ruleId`; `"level"` restores the legacy severity-aggregated behavior. Optional `language`: Chinese by default; `language="en"` renders the hint `text` in English, `text_en` is still kept |
-| `filter_by_level(obj, min_level=None)` | Filter a report/result/entry collection by minimum severity, before export |
 
 ### 4. Constants / Hint Dictionaries (Human-facing)
 
 | Symbol | Purpose |
 |---|---|
+| `Config` / `ConfigError` / `IgnoreSpec` | Project config data classes and config exception; `IgnoreSpec` is a single ignore rule (rule/file/text/tool) |
 | `CATEGORY_LABEL` | 8 categories → Chinese labels |
 | `CATEGORY_ORDER` | 8 categories sorted order |
 | `IMPORTANCE_LABEL` | importance high/medium/low → Chinese |
+| `LEVEL_ORDER` | Severity order (ERROR → WARNING → INFO → TYPESET → FONT → GRAPHIC → PAGE), matching the `LogLevel` enum |
+| `LEVEL_NAME` / `LEVEL_LABEL` | Level → canonical name / short label (e.g. `error → 错误`); `LEVEL_DISPLAY` holds the full per-level `LevelMeta` (title, symbol, title color, logger level, optional theme key) |
 | `LATEX_LOG_HINTS` | Common pdflatex errors → fix suggestions |
 | `BIBTEX_ERROR_HINTS` | Common bibtex errors → fix suggestions |
 | `BIBER_WARNING_HINTS` | Common biber warnings → fix suggestions |
@@ -435,14 +438,8 @@ with `from pytexlogs import ...`:
 | Symbol | Purpose |
 |---|---|
 | `ProjectStateStore` | Facade for reading/writing the project state file: namespace isolation + atomic write + optional file lock; multiple tools share one file and each writes only its own top-level key |
-| `PROJECT_STATE_FILENAME` | State file name constant (`.pytexmk_refcache.json`) |
+| `PROJECT_STATE_FILENAME` | State file name constant (`.pytexlogs-state.json`) |
 | `SCHEMA_VERSION` | Current state file schema version |
-
-### 7. Demo Entrypoint
-
-| Symbol | Purpose |
-|---|---|
-| `run_demo()` | Built-in demo: generate a sample log + parse + print summary |
 
 ## Plugin System · Entry Point Extension
 
@@ -458,37 +455,33 @@ mylacheck = "my_latex_tools.lacheck:MyLacheckParser"
 Once loaded, `LogParserRegistry().lookup("mychktex")` finds the custom parser, and
 `LogParserManager().run(steps=["mychktex"], captured_outputs=...)` executes the parsing.
 
-## CI · SARIF Upload Example
+## Package Layout
 
-```yaml
-# .github/workflows/ci.yml
-name: LaTeX CI
+The source is layered as `base / config / core / parsers / display / exporters / cli`:
 
-on: [push, pull_request]
+| Package | Responsibility |
+|---|---|
+| `base/` | Cross-cutting infrastructure: `errors.py` (business exception base carrying an exit code), `version.py`, `i18n.py` (language context), `console.py` (optional rich console construction); pure type layer, no rich/terminal dependency |
+| `config/` | Three parts: `model.py` (`Config` / `IgnoreSpec` / `ConfigError` data classes), `schema.py` (pure validation, collects errors without printing), `loader.py` (discovery/loading) |
+| `core/` | Domain layer: entry/container/metadata models, hints, stats, ignore, registry, manager, engine, cache, report, reference tracking, state store, log-type sniffing |
+| `parsers/` | 10 built-in parsers and the abstract base class |
+| `display/` | Render model / pure renderer / sinks / wording translation / diagnostic notices; the console is injected by the caller or created on demand by the sink; no module-level global is kept |
+| `exporters/` | The single JSON exit `json.py` (`full` / `issue` views) |
+| `cli/` | Thin bootstrap + command dispatch + view layer |
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.15"
-      - run: pip install uv && uv tool install --python 3.15 pytexlogs
-      - name: Compile paper
-        run: latexmk -pdf -outdir=build main.tex || true
-      - name: Export SARIF
-        run: pytexlogs export --format sarif ./build -o pytexlogs.sarif
-      - name: Upload to GitHub Code Scanning
-        uses: github/codeql-action/upload-sarif@v3
-        with:
-          sarif_file: pytexlogs.sarif
-```
+## Colors and Known Limitations
+
+- The weak prompt levels (typesetting / font / graphics / page) share the `dim` gray and are told apart only by the `[T]/[F]/[G]/[P]` symbols; contrast is limited on legacy consoles or when switching light/dark backgrounds. Integrators needing stronger separation should inject their own themed Console.
+- `LevelMeta.theme_key` (set only for `error`/`warning`/`info`) is a style key name for an external rich Theme; the library's own markup always keeps builtin color names as a fallback and does not require the external theme to define the key.
+- Once a Console is injected, its color policy is decided entirely by that Console; the library no longer applies `NO_COLOR` / `FORCE_COLOR` / TTY detection to an injected Console.
+- Without `rich` installed, output falls back to plain text; JSON and `--output` are always ANSI-free.
 
 ## Links
 
 - [CHANGELOG.md](./CHANGELOG.md) · Release notes
+- [API guide](./docs/api-guide.md) · Using pytexlogs as a library: parsing, pipeline, config, baseline, display, and export
 - [Hints reference](./docs/hints-reference.md) · Trigger conditions, tool scope, and false-positive boundaries of the 43 rules
 - [Code modification playbook](./docs/code-modification-playbook.md) · Public API, parser, state-store, and regression conventions
+- Refactor plan: [`docs/refactor-plan.md`](./docs/refactor-plan.md)
 - License: **GPL-3.0-or-later** (consistent with the [LICENSE](./LICENSE) file)
 - PyPI: <https://pypi.org/project/pytexlogs/>
