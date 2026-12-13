@@ -192,3 +192,32 @@ def test_broken_json_degrades_to_empty_skeleton(tmp_path):
     path.write_text("{not json", encoding="utf-8")
     store = ProjectStateStore(tmp_path, "main")
     assert store.load() == {"schema_version": SCHEMA_VERSION}
+
+
+def test_get_section_reads_existing_section(tmp_path):
+    """段直读与 update_section 对称：读出浅合并后的段内容。"""
+    store = ProjectStateStore(tmp_path, "main")
+    store.update_section(CALLER_NS, "build", round=3, fingerprint="sha256:abc")
+    assert store.get_section(CALLER_NS, "build") == {"round": 3, "fingerprint": "sha256:abc"}
+
+
+def test_get_section_missing_namespace_returns_empty(tmp_path):
+    store = ProjectStateStore(tmp_path, "main")
+    assert store.get_section("absent", "build") == {}
+
+
+def test_get_section_missing_section_returns_empty(tmp_path):
+    store = ProjectStateStore(tmp_path, "main")
+    store.update_section(CALLER_NS, "other", round=1)
+    assert store.get_section(CALLER_NS, "build") == {}
+
+
+def test_get_section_non_dict_target_returns_empty(tmp_path):
+    """段内类型异常（非 dict）按空段降级，不把列表/字符串透传给调用方。"""
+    path = tmp_path / PROJECT_STATE_FILENAME
+    path.write_text(
+        json.dumps({"schema_version": SCHEMA_VERSION, CALLER_NS: {"build": ["not", "dict"]}}),
+        encoding="utf-8",
+    )
+    store = ProjectStateStore(tmp_path, "main")
+    assert store.get_section(CALLER_NS, "build") == {}

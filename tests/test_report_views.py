@@ -107,3 +107,50 @@ def test_empty_report_views_are_empty() -> None:
     assert report.entries_by_level(LogLevel.ERROR) == []
     assert list(report.iter_entries()) == []
     assert report.grouped_by_tool() == []
+
+
+def test_parsed_logs_full_reports_all_tools() -> None:
+    report = _report()
+    logs = report.parsed_logs()
+    assert [pl.tool_name for pl in logs] == ["pdflatex", "bibtex"]
+    assert sum(len(pl.entries) for pl in logs) == 5
+
+
+def test_parsed_logs_subset_groups_by_owner() -> None:
+    report = _report()
+    errors = report.entries_by_level(LogLevel.ERROR)
+    logs = report.parsed_logs(entries=errors)
+    assert [pl.tool_name for pl in logs] == ["pdflatex"]
+    assert [e.text for e in logs[0].entries] == ["err second", "err first"]
+
+
+def test_parsed_logs_subset_skips_foreign_entries() -> None:
+    report = _report()
+    foreign = make_entry("warning", "x.tex", 1, "foreign")
+    logs = report.parsed_logs(entries=[foreign])
+    assert logs == []
+
+
+def test_iter_sorted_entries_keeps_tool_context() -> None:
+    report = _report()
+    rows = list(report.iter_sorted_entries())
+    assert [entry for _tool, entry in rows] == report.sorted_entries()
+    assert {tool.tool_name for tool, _entry in rows} == {"pdflatex", "bibtex"}
+
+
+def test_severity_totals_aggregates_across_tools() -> None:
+    report = _report()
+    totals = report.severity_totals
+    assert totals["error"] == 2
+    assert totals["warning"] == 2
+    assert totals["info"] == 1
+    assert totals["total"] == 5
+    assert totals["font"] == 0
+    assert set(totals) == {level.value for level in LogLevel} | {"total"}
+
+
+def test_severity_totals_not_serialized() -> None:
+    from pytexlogs.exporters.json import report_to_dict
+
+    report = _report()
+    assert "severity_totals" not in report_to_dict(report)
