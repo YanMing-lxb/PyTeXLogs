@@ -41,6 +41,7 @@ def clean() -> bool:
         for folder_name in ("dist", "build", "srcpyd", ".pytest_cache", "ruff_cache", ".coverage"):
             ok &= delete_folder(ROOT_DIR / folder_name)
         import glob as _g
+
         for pycache in _g.glob(str(ROOT_DIR / "**" / "__pycache__"), recursive=True):
             delete_folder(pycache)
         return ok

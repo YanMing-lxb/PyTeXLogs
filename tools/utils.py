@@ -30,14 +30,16 @@ if hasattr(sys.stdout, "reconfigure"):
 # <<<<<<<<<<<<<<<<<<<<<<<<<<<<| 主题与样式配置 |>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 # -----------------------------------------------------------------------
 if _RICH_AVAILABLE:
-    custom_theme = Theme({
-        "success": "bold green",
-        "warning": "bold yellow",
-        "error": "bold red",
-        "info": "bold blue",
-        "status": "bold cyan",
-        "time": "bold magenta",
-    })
+    custom_theme = Theme(
+        {
+            "success": "bold green",
+            "warning": "bold yellow",
+            "error": "bold red",
+            "info": "bold blue",
+            "status": "bold cyan",
+            "time": "bold magenta",
+        }
+    )
     console = Console(theme=custom_theme)
 else:
     _MARKUP_STRIP_RE = re.compile(r"\[/?[^\]]+\]")
@@ -57,6 +59,7 @@ else:
         def status(self, *args: Any, **kwargs: Any):  # noqa: ANN001,D401
             # 忽略动态 status，直接返回一个空上下文
             import contextlib
+
             return contextlib.nullcontext()
 
         def log(self, *objects: Any, **kwargs: Any) -> None:  # noqa: ANN001,D401
@@ -75,11 +78,13 @@ class PerformanceTracker:
         self.records: list[dict[str, Any]] = []
 
     def add_record(self, performance_data: dict[str, Any]) -> None:  # noqa: D401
-        self.records.append({
-            "name": performance_data.get("name"),
-            "duration": performance_data.get("duration"),
-            "status": performance_data.get("status"),
-        })
+        self.records.append(
+            {
+                "name": performance_data.get("name"),
+                "duration": performance_data.get("duration"),
+                "status": performance_data.get("status"),
+            }
+        )
 
     def execute_with_timing(self, func: Callable[..., Any], step_name: str) -> tuple:  # noqa: D401
         start_time = time.time()
@@ -152,9 +157,7 @@ def run_command(  # noqa: D401,PLR0913
 
         if process.returncode == 0:
             duration = time.time() - start_time
-            format_duration = (
-                f"{duration // 60:.0f}m {duration % 60:.1f}s" if duration > 60 else f"{duration:.2f}s"
-            )
+            format_duration = f"{duration // 60:.0f}m {duration % 60:.1f}s" if duration > 60 else f"{duration:.2f}s"
             console.print(f"✓ {success_msg} [time](耗时: {format_duration})[/]", style="success")
             return True
 
@@ -186,6 +189,7 @@ def delete_folder(folder_path: str | Path) -> bool:  # noqa: D401
 def delete_file_glob(pattern: str) -> bool:  # noqa: D401
     """递归删除匹配 pattern 的文件（例如 **.pyc、**/.pyd）。"""
     import glob
+
     ok = True
     for f in glob.glob(pattern, recursive=True):
         p = Path(f)
