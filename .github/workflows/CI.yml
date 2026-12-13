@@ -8,8 +8,9 @@ on:
 
 jobs:
   test-build:
-    # 本项目只支持 Python 3.15（见 pyproject 的 requires-python），
-    # 且为纯 Python 包，因此不跨版本、不跨平台做矩阵测试，单环境跑全流程即可。
+    # 主流程在 Windows 上跑全量。本项目只支持 Python 3.15（见 pyproject 的
+    # requires-python），因此不跨版本做矩阵；Linux 侧由下面的 smoke job 兜底
+    # 平台差异（路径分隔符、换行、终端编码、isatty 判定）。
     runs-on: windows-latest
     defaults:
       run:
@@ -17,6 +18,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Guard lockfile registry
+        # 仓库硬约束：依赖解析默认官方 PyPI，锁文件不得记录第三方镜像。
+        # 否则 `uv sync --locked` 会绕过 pyproject 直接按锁文件走镜像。
+        run: |
+          if grep -n 'registry = ' uv.lock | grep -v 'registry = "https://pypi.org/simple"'; then
+            echo "::error::uv.lock contains a non-official package registry"
+            exit 1
+          fi
+          if grep -nE 'mirrors\.|/pypi/simple' uv.lock; then
+            echo "::error::uv.lock references a third-party PyPI mirror"
+            exit 1
+          fi
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v9.0.0
@@ -49,3 +63,53 @@ jobs:
           name: python-package-distributions
           path: dist/
           retention-days: 14
+
+  linux-smoke:
+    # Linux 冒烟：Windows-only 的 CI 看不到 POSIX 下的路径解析、换行归一、
+    # stdout 编码与 isatty 颜色判定。全量测试只要十几秒，直接跑全量比只挑
+    # 几个文件更容易发现"平台假设"型回归。
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Guard lockfile registry
+        run: |
+          if grep -n 'registry = ' uv.lock | grep -v 'registry = "https://pypi.org/simple"'; then
+            echo "::error::uv.lock contains a non-official package registry"
+            exit 1
+          fi
+          if grep -nE 'mirrors\.|/pypi/simple' uv.lock; then
+            echo "::error::uv.lock references a third-party PyPI mirror"
+            exit 1
+          fi
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v9.0.0
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@v7.0.0
+        with:
+          python-version: "3.15"
+
+      - name: Install dependencies
+        run: uv sync --locked --dev
+
+      - name: Run tests
+        run: uv run pytest tests -q
+
+      - name: Import and CLI smoke
+        run: |
+          uv run python -c "import pytexlogs; print(pytexlogs.__version__)"
+          uv run python -m pytexlogs --version
+
+      - name: Lint with ruff
+        run: uv run ruff check src tests
+
+      - name: Check formatting
+        run: uv run ruff format --check src tests
