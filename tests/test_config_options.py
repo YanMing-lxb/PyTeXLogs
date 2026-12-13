@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pytexlogs import Config, IgnoreSpec, config_fingerprint, find_config_file, load_config
+import pytest
+
+from pytexlogs import Config, ConfigError, IgnoreSpec, config_fingerprint, find_config_file, load_config
 
 
 def test_pipeline_kwargs_maps_consumed_fields() -> None:
@@ -113,3 +115,22 @@ def test_config_fingerprint_size_changes(tmp_path: Path) -> None:
     f.write_text("bb", encoding="utf-8")
     _, _, size_after = config_fingerprint(f)
     assert size_after > size_before
+
+
+def test_broken_pyproject_with_section_is_not_silently_ignored(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.pytexlogs]\nlang = "en\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError, match="TOML"):
+        load_config(cwd=tmp_path)
+    with pytest.raises(ConfigError, match="TOML"):
+        find_config_file(tmp_path)
+
+
+def test_broken_pyproject_without_section_is_ignored(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[tool.other\nx = 1\n", encoding="utf-8")
+
+    assert find_config_file(tmp_path) is None
+    assert load_config(cwd=tmp_path).path is None

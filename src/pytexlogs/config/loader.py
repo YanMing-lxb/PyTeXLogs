@@ -5,12 +5,16 @@
 
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 from typing import Any
 
 from .model import ALLOWED_KEYS, Config, ConfigError
 from .schema import parse_ignore, validate_scalars
+
+#: pyproject 里声明了 PyTeXLogs 配置段（允许 ``[ tool . pytexlogs ]`` 这类空白）。
+_PYPROJECT_SECTION_RE = re.compile(r"^\s*\[\s*tool\s*\.\s*pytexlogs\s*\]\s*(?:#.*)?$", re.MULTILINE)
 
 
 def _config_msg(zh: str, en: str, lang: str) -> str:
@@ -92,11 +96,14 @@ def _load_file(path: Path, lang: str = "zh") -> Config:
     )
 
 
-def _pyproject_has_config(path: Path) -> bool:
+def _pyproject_has_config(path: Path, lang: str = "zh") -> bool:
     """判断 pyproject 是否真的包含 ``[tool.pytexlogs]`` 表。
 
     不能用文本子串判断：注释、普通字符串或 ``[tool.pytexlogs-other]`` 都会造成
     误命中。这里只解析一次用于存在性判断，真正的配置校验仍交给 ``_load_file``。
+
+    文件声明了 ``[tool.pytexlogs]`` 却存在 TOML 语法错误时必须报错，不能让 CLI
+    静默退回默认配置；没有该段的损坏 pyproject 与本工具无关，继续忽略。
     """
     try:
         raw_text = path.read_text(encoding="utf-8")
@@ -104,7 +111,11 @@ def _pyproject_has_config(path: Path) -> bool:
         return False
     try:
         data = tomllib.loads(raw_text)
-    except tomllib.TOMLDecodeError:
+    except tomllib.TOMLDecodeError as exc:
+        if _PYPROJECT_SECTION_RE.search(raw_text):
+            raise ConfigError(
+                _config_msg(f"{path}: TOML 语法错误：{exc}", f"{path}: TOML syntax error: {exc}", lang)
+            ) from exc
         return False
     tool = data.get("tool")
     return isinstance(tool, dict) and isinstance(tool.get("pytexlogs"), dict)
@@ -117,7 +128,7 @@ def _discover(cwd: Path, lang: str = "zh") -> Config:
         if dedicated.is_file():
             return _load_file(dedicated, lang)
         pyproject = parent / "pyproject.toml"
-        if pyproject.is_file() and _pyproject_has_config(pyproject):
+        if pyproject.is_file() and _pyproject_has_config(pyproject, lang):
             return _load_file(pyproject, lang)
         if (parent / ".git").exists():
             break
