@@ -145,6 +145,22 @@ def find_config_file(cwd: str | Path | None = None) -> Path | None:
     return None
 
 
+def config_fingerprint(path: str | Path | None) -> tuple[str, int, int]:
+    """返回配置文件指纹 ``(路径字符串, st_mtime_ns, st_size)``。
+
+    找不到文件、路径为 ``None`` 或 stat 失败时返回 ``("", 0, 0)``，不抛异常；
+    本函数只做纯 stat，缓存表与失效生命周期由调用方持有。
+    """
+    if path is None:
+        return ("", 0, 0)
+    candidate = Path(path)
+    try:
+        stat = candidate.stat()
+    except OSError:
+        return ("", 0, 0)
+    return (str(candidate), stat.st_mtime_ns, stat.st_size)
+
+
 def load_config(
     explicit: str | Path | None = None,
     *,
@@ -167,4 +183,4 @@ def load_config(
     return _discover(Path(cwd) if cwd is not None else Path.cwd(), lang)
 
 
-__all__ = ["Config", "ConfigError", "find_config_file", "load_config"]
+__all__ = ["Config", "ConfigError", "config_fingerprint", "find_config_file", "load_config"]

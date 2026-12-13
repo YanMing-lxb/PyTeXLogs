@@ -337,6 +337,52 @@ def run_pipeline(
             _sh.rmtree(_td, ignore_errors=True)
 
 
+def run_persisted_report(
+    *,
+    write_report_file: bool | None = None,
+    preserve_on_unavailable: bool = True,
+    report_path: str | Path | None = None,
+    **pipeline_kwargs: Any,
+) -> ParsedPipelineReport:
+    """编排型入口：先解析，再按日志可用性决定是否落盘报告。
+
+    底层原语 :func:`run_pipeline` 保持纯解析；本入口把“可用才写、不可用不盖旧报告”
+    的分支收进库，策略用参数暴露：
+
+    - ``write_report_file`` 不为 ``True``：不写盘，直接返回报告；
+    - 日志可用：原子写盘，失败保留旧文件，原因进 ``report_write.error``；
+    - 日志不可用且 ``preserve_on_unavailable=True``：不落盘，磁盘旧文件原样保留；
+    - 日志不可用且 ``preserve_on_unavailable=False``：按无条件语义写盘。
+
+    其余 ``pipeline_kwargs`` 与 :func:`run_pipeline` 的关键字参数同名透传。
+    ``report_write.ok`` 仍是唯一成功判据；库不主动删除任何报告文件。
+    """
+    # 不把写盘开关/路径混进解析调用：写盘由本入口按上面的策略统一决定。
+    pipeline_kwargs.pop("write_report_file", None)
+    pipeline_kwargs.pop("report_path", None)
+    ephemeral_auxdir = pipeline_kwargs.get("auxdir") is None
+
+    report = run_pipeline(
+        write_report_file=False,
+        **pipeline_kwargs,
+    )
+
+    if write_report_file is not True:
+        return report
+
+    if not report.is_available and preserve_on_unavailable:
+        return report
+
+    _write_report_stage(
+        report,
+        auxdir_path=Path(report.auxdir),
+        jobname=report.jobname,
+        report_path=report_path,
+        ephemeral_auxdir=ephemeral_auxdir,
+    )
+    return report
+
+
 def _entry_to_report(entry: LogEntry, tool_name: str = "") -> LogEntry:
     """条目本就是 :class:`LogEntry`；原地补 rule_id，不再做模型折算。"""
     fill_report_rule_ids([entry], tool_name)

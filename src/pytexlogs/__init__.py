@@ -43,6 +43,7 @@ __all__ = [
     "ColorPolicy",
     "Config",
     "ConfigError",
+    "config_fingerprint",
     "ConsoleSink",
     "GlossariesParser",
     "Hint",
@@ -98,6 +99,7 @@ __all__ = [
     "render_diagnostic_notice",
     "report_to_issues",
     "run_pipeline",
+    "run_persisted_report",
     "set_summary_language",
     "sniff_bib_tool",
     "sniff_index_tool",
@@ -109,6 +111,7 @@ __all__ = [
 #: 公共名字 → 所在子模块（相对本包）。按模块分组排列，便于审阅与新增。
 _LAZY: dict[str, str] = {
     "run_pipeline": "core.engine",
+    "run_persisted_report": "core.engine",
     "plan_default_steps": "core.logkind",
     "sniff_bib_tool": "core.logkind",
     "sniff_index_tool": "core.logkind",
@@ -146,6 +149,7 @@ _LAZY: dict[str, str] = {
     "ConfigError": "config.model",
     "IgnoreSpec": "config.model",
     "find_config_file": "config.loader",
+    "config_fingerprint": "config.loader",
     "load_config": "config.loader",
     "CATEGORY_LABEL": "display",
     "CATEGORY_ORDER": "display",
@@ -212,9 +216,9 @@ def __dir__() -> list[str]:
 
 
 if TYPE_CHECKING:  # pragma: no cover - 仅供类型检查器与 IDE 使用
-    from .config.loader import find_config_file, load_config
+    from .config.loader import config_fingerprint, find_config_file, load_config
     from .config.model import Config, ConfigError, IgnoreSpec
-    from .core.engine import run_pipeline
+    from .core.engine import run_persisted_report, run_pipeline
     from .core.hints import Hint, detect_missing_package, hint_for_entry, hint_for_text
     from .core.level_meta import LEVEL_DISPLAY, LEVEL_LABEL, LEVEL_NAME, LEVEL_ORDER
     from .core.logkind import (
