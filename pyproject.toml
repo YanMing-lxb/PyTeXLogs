@@ -92,3 +92,8 @@ source = ["src/pytexlogs"]
 # 0.6.1 起不再 omit 任何业务模块：0.5 把 12 个核心模块（engine/report/manager/
 # reftracker/6 个 parser）整段排除在覆盖率之外，等于"只统计容易覆盖的部分"。
 # 覆盖率低就要补测试，而不是把被测对象藏起来。
+
+[tool.uv]
+# 仓库只允许官方 PyPI：显式声明后，即使开发者机器设置了 UV_DEFAULT_INDEX
+# 指向第三方镜像，`uv lock` / `uv sync --locked` 也不会把镜像写回锁文件。
+index-url = "https://pypi.org/simple"
