@@ -97,13 +97,19 @@ def build_console(width: int, *, force: bool) -> Any:
 
 
 def default_lang() -> str:
-    """按环境变量/系统 locale 选摘要语言，默认中文。"""
-    env = os.environ.get("PYTEXLOGS_LANG") or os.environ.get("LANG") or ""
+    """按显式语言环境、系统 locale 选摘要语言，默认中文。
+
+    ``PYTEXLOGS_LANG``/``LANG`` 的 ``en``/``zh`` 前缀是用户显式选择，优先于
+    系统 locale；两者都没有明确选择时，只有英文 locale 才切到英文。
+    """
+    env = (os.environ.get("PYTEXLOGS_LANG") or os.environ.get("LANG") or "").lower()
+    if env.startswith(("en", "zh")):
+        return env[:2]
     try:
         sys_lang = locale.getlocale()[0] or ""
     except Exception as exc:  # locale 不可用时退回默认中文
         logger.debug("locale detection failed after %s: %s", type(exc).__name__, exc)
         sys_lang = ""
-    if env.lower().startswith("en") or sys_lang.lower().startswith("en"):
+    if sys_lang.lower().startswith("en"):
         return "en"
     return "zh"

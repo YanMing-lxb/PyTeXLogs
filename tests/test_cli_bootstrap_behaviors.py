@@ -17,11 +17,14 @@ def _set_no_lang(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_default_lang_env_has_priority(monkeypatch: pytest.MonkeyPatch) -> None:
-    """PYTEXLOGS_LANG 优先于 LANG，值以 en 开头即英文。"""
+    """PYTEXLOGS_LANG 的 en/zh 前缀优先于 LANG 与系统 locale。"""
     _set_no_lang(monkeypatch)
+    monkeypatch.setattr(bootstrap.locale, "getlocale", lambda: ("zh_CN", "UTF-8"))
     monkeypatch.setenv("PYTEXLOGS_LANG", "en_US")
     assert bootstrap.default_lang() == "en"
 
+    monkeypatch.setattr(bootstrap.locale, "getlocale", lambda: ("en_US", "UTF-8"))
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
     monkeypatch.setenv("PYTEXLOGS_LANG", "zh_CN")
     assert bootstrap.default_lang() == "zh"
 
