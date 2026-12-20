@@ -4,7 +4,7 @@ Author       : 焱铭
 Date         : 2025-07-16 20:53:22 +0800
 LastEditTime : 2026-07-31 (PyTeXLogs 独立库适配)
 Github       : https://github.com/YanMing-lxb/
-Description  : PyTeXLogs Make 目标调用脚本（与 PyTeXMK Makefile UX 对齐）
+Description  : PyTeXLogs just 配方调用脚本（与 PyTeXMK 构建脚本 UX 对齐）
  =======================================================================
 """
 

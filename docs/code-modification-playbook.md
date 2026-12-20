@@ -175,12 +175,12 @@ uv run ruff format --check src tests
 uv run pytest tests -v
 
 # 打包与独立安装验证
-make whl
+just whl
 uv pip install --force-reinstall dist/*.whl
 pytexlogs --version
 ```
 
-如果没有 `uv`/`make`，可用项目 venv 的 Python 直接跑：
+如果没有 `uv`/`just`，可用项目 venv 的 Python 直接跑：
 
 ```powershell
 # Windows venv 布局

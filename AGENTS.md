@@ -29,7 +29,7 @@
 uv run ruff check src tests
 uv run ruff format --check src tests
 uv run pytest tests -v
-make whl
+just whl
 ```
 
 涉及公共 API 或解析结果时，必须补定向测试；涉及打包时，安装 wheel 后验证

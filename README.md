@@ -167,7 +167,7 @@ text = "Case mismatch"
 ```
 
 `--show-ignored` 会把每条规则命中的条目数写到 stderr，stdout 的 JSON
-保持纯净，可直接管道给下游。开发侧可用 `make bench-ignore`（或
+保持纯净，可直接管道给下游。开发侧可用 `just bench-ignore`（或
 `uv run python tools/bench_ignore.py`）复现 file/text 预筛、rule 匹配与重复文本缓存的基准。
 
 ### 3.3 退出码、baseline 与参数错误

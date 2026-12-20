@@ -170,7 +170,7 @@ text = "Case mismatch"
 ```
 
 `--show-ignored` writes the per-rule hit counts to stderr, keeping stdout's JSON
-clean for downstream pipes. On the dev side, `make bench-ignore` (or
+clean for downstream pipes. On the dev side, `just bench-ignore` (or
 `uv run python tools/bench_ignore.py`) reproduces the file/text prefilter, rule
 match, and repeated-text cache benchmarks.
 

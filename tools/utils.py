@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-try:  # rich 是 PyTeXLogs dev 依赖（运行 make 目标时已 uv sync --dev 安装）
+try:  # rich 是 PyTeXLogs dev 依赖（运行 just 配方时已 uv sync --dev 安装）
     from rich.console import Console
     from rich.table import Table
     from rich.theme import Theme
@@ -45,7 +45,7 @@ else:
     _MARKUP_STRIP_RE = re.compile(r"\[/?[^\]]+\]")
 
     class _FallbackConsole:
-        """Fallback console：当用户环境没装 rich 时也能正常输出 make 目标结果。"""
+        """Fallback console：当用户环境没装 rich 时也能正常输出 just 配方结果。"""
 
         def print(self, *objects: Any, **kwargs: Any) -> None:  # noqa: ANN001,D401
             # 去掉 rich markup 标签 [xxx]、[/xxx] 后再 print
