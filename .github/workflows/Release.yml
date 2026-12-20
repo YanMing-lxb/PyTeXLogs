@@ -1,89 +1,105 @@
+# =============================================================================
+# PyTeXLogs 发布工作流（唯一入口与触发点）
+# -----------------------------------------------------------------------------
+# 构建 job 抽为同目录下的可复用工作流（build-package.yml），经 workflow_call
+# 调用；门禁、GitHub Release 与 PyPI 发布仍在本文件内完成。
+# publish-to-pypi 必须留在本文件：PyPI 可信发布按工作流文件名 Release.yml 与
+# pypi 环境绑定，改名或迁移会使发布鉴权失效。
+# 纯 Python 包无需人工验收：推送 v* 标签即自动构建、校验、公开 Release 并发布 PyPI。
+# =============================================================================
+
 name: Release PyTeXLogs
+
 on:
   push:
-    tags:
-      - v*
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Dry run mode (build only, NO publishing to PyPI/GitHub Release)'
+        description: Build artifacts only (manual dispatch is always build-only; publishing happens on v* tag push).
         type: boolean
         default: true
+
 permissions:
-  contents: write
-  id-token: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  # 构建定义在可复用工作流中，由本工作流的 workflow_call 调用，保持同一次运行。
   build-package:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/build-package.yml
+
+  release-gate:
+    # 发布前最后一道门禁：标签必须与 version.py 一致，wheel 必须在干净环境可导入可启动。
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !inputs.dry_run
+    needs: build-package
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read Python version
+        id: python-version
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .python-version)" >> "$GITHUB_OUTPUT"
       - name: Set up uv
-        uses: astral-sh/setup-uv@v9.0.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
-      - name: Set up Python
-        uses: actions/setup-python@v7.0.0
-        with:
-          python-version-file: "pyproject.toml"
-      - name: Install dependencies
-        run: uv sync --locked
-      - name: Build package
-        run: uv build
-      - name: Upload package artifact
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: python-package-distributions
-          path: dist/
-
-  publish-to-pypi:
-    name: Publish to PyPI
-    if: startsWith(github.ref, 'refs/tags/') && !inputs.dry_run
-    needs: build-package
-    runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/project/pytexlogs
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Download package distributions
+          python-version: ${{ steps.python-version.outputs.version }}
+      - name: Verify tag matches package version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/pytexlogs/base/version.py)
+          test -n "$version"
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match __version__ $version in src/pytexlogs/base/version.py"
+            exit 1
+          fi
+      - name: Download package artifact
         uses: actions/download-artifact@v8
         with:
           name: python-package-distributions
           path: dist/
-      - name: List dist directory contents
-        run: ls -R dist/
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@v1.14.1
-        with:
-          packages-dir: dist/
+      - name: Smoke test built wheel in a clean venv
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv venv "$RUNNER_TEMP/smoke"
+          uv pip install --python "$RUNNER_TEMP/smoke/bin/python" dist/*.whl
+          "$RUNNER_TEMP/smoke/bin/python" -c "import pytexlogs; print(pytexlogs.__version__)"
+          "$RUNNER_TEMP/smoke/bin/pytexlogs" --version
+          ls -l dist/
 
   publish-to-github-release:
-    name: Publish to GitHub Release
-    if: startsWith(github.ref, 'refs/tags/') && !inputs.dry_run
-    needs: build-package
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !inputs.dry_run
+    needs: release-gate
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Download package distributions
+        with:
+          persist-credentials: false
+      - name: Download package artifact
         uses: actions/download-artifact@v8
         with:
           name: python-package-distributions
           path: dist/
-      - name: List dist directory contents
-        run: ls -R dist/
       - name: Extract tag name
         run: echo "TAG_NAME=${GITHUB_REF#refs/tags/}" >> "$GITHUB_ENV"
       - name: Generate Changelog
         run: |
+          set -euo pipefail
           changelog=$(cat CHANGELOG.md)
-          tag_name=${{ env.TAG_NAME }}
+          tag_name="$TAG_NAME"
           version_header="## $tag_name"
           echo "$changelog" | awk -v h="$version_header" '
             BEGIN{p=0}
@@ -91,8 +107,9 @@ jobs:
             p && /^## / {p=0}
             p {print}
           ' > CHANGELOG.txt
+          test -s CHANGELOG.txt
       - name: Publish to GitHub Release
-        uses: softprops/action-gh-release@v3.0.0
+        uses: softprops/action-gh-release@v3.1.0
         with:
           body_path: CHANGELOG.txt
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -101,3 +118,25 @@ jobs:
           draft: false
           prerelease: false
           overwrite_files: true
+
+  publish-to-pypi:
+    # PyPI 环境与工作流文件名绑定，必须留在 Release.yml 内。
+    needs: [release-gate, publish-to-github-release]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pytexlogs
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download package artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: python-package-distributions
+          path: dist/
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          packages-dir: dist/

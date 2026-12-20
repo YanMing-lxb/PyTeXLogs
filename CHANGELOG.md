@@ -11,6 +11,19 @@
 - 🧪 新增 CR-only 回归：`parse_log_text`、`parse_file` 与 Glossaries 文件读取三条
   路径都断言行边界与 `raw_text`。
 
+### 🛠️ CI & 构建
+
+- 🧩 **发布工作流拆分与加固**：`Release.yml` 作为唯一发布入口，构建 job 抽为可复用工作流
+  `build-package.yml`；新增 `release-gate`（校验标签与 `version.py` 一致，并在干净虚拟环境
+  安装 wheel 验证 `import pytexlogs` 与 CLI）；`CI.yml` 改为 Ubuntu + Windows 双平台矩阵、
+  Windows UTF-8 复合 action、锁文件镜像守卫、分发包冒烟与 `actionlint` 工作流检查。
+- 🚀 **发布脚本与 `justfile` 对齐**：新增仅用标准库的 `tools/release/` 脚本
+  （`ci_dryrun.py`、`upload.py`、`rollback.py`、`check_actions.py`、`changelog_notes.py`），
+  支持 `just dryrun` / `just upload`（交互确认、前置检查、推标签后自动等待结果）/
+  `just rollback`（仅撤销未公开内容）/ `just actions`，每条发布命令结束都会给出下一步指引。
+- 🧹 **`just clean` 补全缓存清理**：修正 `.ruff_cache` 未清理的问题，并补充 `.mypy_cache`、
+  `htmlcov`、`coverage.xml` 与 `*.egg-info`。
+
 ### 🧪 测试
 
 - 📸 **真实 LaTeX 语料矩阵**：新增 6 个 TeX Live 2022/dev/Debian + Linux 真实日志

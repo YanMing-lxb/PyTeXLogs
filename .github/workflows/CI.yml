@@ -1,27 +1,46 @@
-name: CI for PyTeXLogs (pure Python package)
+# =============================================================================
+# PyTeXLogs CI 工作流
+# -----------------------------------------------------------------------------
+# 触发：push 到 main/master、PR、手动 dispatch。
+# 只做门禁（lockfile 守卫 + ruff + 全量 pytest/覆盖率 + 编译/CLI 冒烟 +
+# 分发包冒烟 + actionlint），不生成发布资产；发布由 Release.yml 负责。
+# =============================================================================
+
+name: CI
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
   pull_request:
   workflow_dispatch:
 
 jobs:
-  test-build:
-    # 主流程在 Windows 上跑全量。本项目只支持 Python 3.15（见 pyproject 的
-    # requires-python），因此不跨版本做矩阵；Linux 侧由下面的 smoke job 兜底
-    # 平台差异（路径分隔符、换行、终端编码、isatty 判定）。
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
+  lint-and-test:
+    strategy:
+      # 单平台失败不取消其余平台：避免一台机器挂掉后看不到另一台的真实结果。
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Set Windows runner to UTF-8 codepage
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/set-utf8
 
       - name: Guard lockfile registry
         # 仓库硬约束：依赖解析默认官方 PyPI，锁文件不得记录第三方镜像。
         # 否则 `uv sync --locked` 会绕过 pyproject 直接按锁文件走镜像。
+        shell: bash
         run: |
           if grep -n 'registry = ' uv.lock | grep -v 'registry = "https://pypi.org/simple"'; then
             echo "::error::uv.lock contains a non-official package registry"
@@ -32,85 +51,73 @@ jobs:
             exit 1
           fi
 
+      - name: Read Python version
+        id: python-version
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .python-version)" >> "$GITHUB_OUTPUT"
+
       - name: Set up uv
-        uses: astral-sh/setup-uv@v9.0.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
-
-      - name: Set up Python 3.15
-        uses: actions/setup-python@v7.0.0
-        with:
-          python-version: "3.15"
+          python-version: ${{ steps.python-version.outputs.version }}
 
       - name: Install dependencies
         run: uv sync --locked --dev
 
-      - name: Run tests with coverage
-        # 覆盖率门槛：0.6.1 起不再 omit 核心模块；分支覆盖门禁防止“只测 happy path”。
-        run: uv run pytest tests -v --cov=src/pytexlogs --cov-branch --cov-fail-under=90 --cov-report=term --cov-report=xml
-
       - name: Lint with ruff
-        run: uv run ruff check src tests
+        run: uv run --locked ruff check src tools tests
 
       - name: Check formatting
-        run: uv run ruff format --check src tests
+        run: uv run --locked ruff format --check src tools tests
 
-      - name: Build package
-        run: uv build
+      - name: Run tests with coverage
+        # 覆盖率门槛与分支覆盖门禁防止“只测 happy path”。
+        run: >-
+          uv run --locked pytest tests -q -W default
+          --cov=src/pytexlogs --cov-branch --cov-fail-under=90
+          --cov-report=term --cov-report=xml
 
-      - name: Upload package artifact
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: python-package-distributions
-          path: dist/
-          retention-days: 14
+      - name: Compile check
+        run: uv run --locked python -m compileall -q src/pytexlogs
 
-  linux-smoke:
-    # Linux 冒烟：Windows-only 的 CI 看不到 POSIX 下的路径解析、换行归一、
-    # stdout 编码与 isatty 颜色判定。全量测试只要十几秒，直接跑全量比只挑
-    # 几个文件更容易发现"平台假设"型回归。
+      - name: CLI smoke
+        run: |
+          uv run --locked python -m pytexlogs --version
+          uv run --locked pytexlogs --version
+
+  package-smoke:
+    # 在标签发布前先验证分发包本身可用：构建后在干净虚拟环境安装 wheel，
+    # 只依赖 wheel 本身完成 import 与 CLI 启动（PyTeXLogs 必须可顶级包独立导入）。
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Guard lockfile registry
-        run: |
-          if grep -n 'registry = ' uv.lock | grep -v 'registry = "https://pypi.org/simple"'; then
-            echo "::error::uv.lock contains a non-official package registry"
-            exit 1
-          fi
-          if grep -nE 'mirrors\.|/pypi/simple' uv.lock; then
-            echo "::error::uv.lock references a third-party PyPI mirror"
-            exit 1
-          fi
-
+      - name: Read Python version
+        id: python-version
+        shell: bash
+        run: echo "version=$(tr -d '[:space:]' < .python-version)" >> "$GITHUB_OUTPUT"
       - name: Set up uv
-        uses: astral-sh/setup-uv@v9.0.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
-
-      - name: Set up Python 3.15
-        uses: actions/setup-python@v7.0.0
-        with:
-          python-version: "3.15"
-
-      - name: Install dependencies
-        run: uv sync --locked --dev
-
-      - name: Run tests
-        run: uv run pytest tests -q
-
-      - name: Import and CLI smoke
+          python-version: ${{ steps.python-version.outputs.version }}
+      - name: Build package
+        run: uv build --out-dir dist
+      - name: Smoke test wheel in a clean venv
         run: |
-          uv run python -c "import pytexlogs; print(pytexlogs.__version__)"
-          uv run python -m pytexlogs --version
+          set -euo pipefail
+          uv venv "$RUNNER_TEMP/smoke"
+          uv pip install --python "$RUNNER_TEMP/smoke/bin/python" dist/*.whl
+          "$RUNNER_TEMP/smoke/bin/python" -c "import pytexlogs; print(pytexlogs.__version__)"
+          "$RUNNER_TEMP/smoke/bin/pytexlogs" --version
 
-      - name: Lint with ruff
-        run: uv run ruff check src tests
-
-      - name: Check formatting
-        run: uv run ruff format --check src tests
+  workflow-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          cache: false
+      - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11

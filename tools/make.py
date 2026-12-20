@@ -38,12 +38,24 @@ def clean() -> bool:
 
     def _step_clean_build_dirs() -> bool:
         ok = True
-        for folder_name in ("dist", "build", "srcpyd", ".pytest_cache", "ruff_cache", ".coverage"):
+        for folder_name in (
+            "dist",
+            "build",
+            "srcpyd",
+            ".pytest_cache",
+            ".ruff_cache",
+            ".mypy_cache",
+            "htmlcov",
+            ".coverage",
+            "coverage.xml",
+        ):
             ok &= delete_folder(ROOT_DIR / folder_name)
         import glob as _g
 
         for pycache in _g.glob(str(ROOT_DIR / "**" / "__pycache__"), recursive=True):
             delete_folder(pycache)
+        for egg_info in _g.glob(str(ROOT_DIR / "**" / "*.egg-info"), recursive=True):
+            delete_folder(egg_info)
         return ok
 
     def _step_clean_bytecode() -> bool:
@@ -123,49 +135,14 @@ def inswhl() -> bool:
     return info2["status"] == "成功"
 
 
-def upload() -> bool:
-    """打本地 git tag 并推送（真正发布 PyPI 交给 CI Release.yml 的 trusted publishing）。"""
-    version = _get_version()
-    tag_name = f"v{version}"
-    console.print(f"🏷️  准备创建并推送标签 {tag_name}", style="status")
-    tracker = PerformanceTracker()
-
-    def _create_tag() -> bool:
-        return run_command(
-            command=["git", "tag", tag_name],
-            success_msg=f"本地标签 {tag_name} 创建成功",
-            error_msg=f"本地标签 {tag_name} 创建失败（可能已存在）",
-            process_name=f"创建 git tag {tag_name}",
-            cwd=ROOT_DIR,
-        )
-
-    def _push_tag() -> bool:
-        return run_command(
-            command=["git", "push", "origin", tag_name],
-            success_msg=f"标签 {tag_name} 推送到 origin 成功",
-            error_msg=f"标签 {tag_name} 推送失败",
-            process_name=f"推送 git tag {tag_name}",
-            cwd=ROOT_DIR,
-        )
-
-    _, info1 = tracker.execute_with_timing(_create_tag, "创建本地标签")
-    tracker.add_record(info1)
-    _, info2 = tracker.execute_with_timing(_push_tag, "推送标签到 origin")
-    tracker.add_record(info2)
-    tracker.generate_report()
-    if info2["status"] == "成功":
-        console.print(
-            f"✅ 标签 {tag_name} 已推送到 GitHub，CI Release.yml 会在 tag 事件触发时执行 PyPI 可信发布。",
-            style="success",
-        )
-    return info2["status"] == "成功"
+# 发布相关（dryrun / upload / rollback）统一由 tools/release/ 下的标准库脚本承担，
+# 这里是构建、清理与本地安装的 just 配方调用脚本。
 
 
 TARGETS = {
     "clean": clean,
     "whl": whl,
     "inswhl": inswhl,
-    "upload": upload,
 }
 
 

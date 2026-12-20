@@ -26,11 +26,14 @@
 ## 验证
 
 ```bash
-uv run ruff check src tests
-uv run ruff format --check src tests
+uv run ruff check src tools tests
+uv run ruff format --check src tools tests
 uv run pytest tests -v
+just --fmt --check
 just whl
 ```
+
+发布流程与 CI 门禁说明见 [`docs/release.md`](docs/release.md)。
 
 涉及公共 API 或解析结果时，必须补定向测试；涉及打包时，安装 wheel 后验证
 `import pytexlogs` 与 `pytexlogs --version` 不依赖上层调用方包。
